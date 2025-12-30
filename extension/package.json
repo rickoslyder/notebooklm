@@ -1,0 +1,36 @@
+{
+  "name": "notebooklm-web-importer",
+  "version": "2.0.0",
+  "description": "Save web pages, text, and YouTube videos directly to NotebookLM notebooks",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build && npm run copy-files",
+    "copy-files": "cp manifest.json dist/ && cp -r icons dist/ && mv dist/src/popup/index.html dist/popup.html && rm -rf dist/src && npm run fix-paths",
+    "fix-paths": "sed -i.bak 's|../../assets/|./assets/|g' dist/popup.html && rm dist/popup.html.bak",
+    "preview": "vite preview",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "canvas-confetti": "^1.9.4",
+    "clsx": "^2.1.0",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.344.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tailwind-merge": "^2.2.1"
+  },
+  "devDependencies": {
+    "@crxjs/vite-plugin": "^2.0.0-beta.23",
+    "@types/canvas-confetti": "^1.9.0",
+    "@types/chrome": "^0.0.260",
+    "@types/react": "^18.2.55",
+    "@types/react-dom": "^18.2.19",
+    "@vitejs/plugin-react": "^4.2.1",
+    "autoprefixer": "^10.4.17",
+    "postcss": "^8.4.35",
+    "tailwindcss": "^3.4.1",
+    "typescript": "^5.3.3",
+    "vite": "^5.1.0"
+  }
+}

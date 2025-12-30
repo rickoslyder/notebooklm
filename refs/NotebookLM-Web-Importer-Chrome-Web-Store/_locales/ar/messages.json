@@ -1,0 +1,503 @@
+{
+  "extName": {
+    "message": "أداة استيراد الويب لـ NotebookLM"
+  },
+  "extDescription": {
+    "message": "استورد صفحات الويب ومقاطع فيديو YouTube إلى NotebookLM بنقرة واحدة"
+  },
+  "popup_defaultNotebookTitle": {
+    "message": "بدون عنوان"
+  },
+  "popup_importToNotebookLM_title": {
+    "message": "استيراد إلى NotebookLM"
+  },
+  "popup_notebookSelect_placeholder": {
+    "message": "اختر دفتر ملاحظات"
+  },
+  "popup_notebookSelect_searchPlaceholder": {
+    "message": "ابحث في دفاتر الملاحظات..."
+  },
+  "popup_notebookSelect_empty": {
+    "message": "لم يتم العثور على دفاتر ملاحظات."
+  },
+  "popup_addToNotebook_button": {
+    "message": "إضافة إلى دفتر الملاحظات"
+  },
+  "popup_createNewNotebook_button": {
+    "message": "إنشاء دفتر ملاحظات جديد"
+  },
+  "popup_feedback_button": {
+    "message": "ملاحظات"
+  },
+  "popup_requireLogin_title": {
+    "message": "الحساب غير متصل"
+  },
+  "popup_requireLogin_button": {
+    "message": "تسجيل الدخول إلى NotebookLM"
+  },
+  "popup_importSuccess_title": {
+    "message": "تم الاستيراد بنجاح"
+  },
+  "popup_importSuccess_button": {
+    "message": "فتح دفتر الملاحظات"
+  },
+  "popup_options_title": {
+    "message": "خيارات"
+  },
+  "popup_options_autoAudioOverview": {
+    "message": "إنشاء نظرة عامة صوتية تلقائيًا"
+  },
+  "popup_options_autoOpenNotebook": {
+    "message": "فتح دفتر الملاحظات تلقائياً بعد الاستيراد"
+  },
+  "popup_options_account": {
+    "message": "حساب"
+  },
+  "popup_bulkImport_button": {
+    "message": "الاستيراد المجمع"
+  },
+  "popup_notebooks_management_button": {
+    "message": "إدارة دفاتر الملاحظات"
+  },
+  "popup_podcasts_button": {
+    "message": "البودكاست"
+  },
+  "popup_ratingRequest_title": {
+    "message": "هل تستمتع بهذه الإضافة؟"
+  },
+  "popup_ratingRequest_rateButton": {
+    "message": "تقييم 5 نجوم"
+  },
+  "popup_ratingRequest_laterButton": {
+    "message": "ربما لاحقاً"
+  },
+  "popup_dailyLimitExceeded_title": {
+    "message": "تم الوصول إلى حد الاستيراد اليومي"
+  },
+  "popup_dailyLimitExceeded_message": {
+    "message": "لقد استخدمت $1 من أصل $2 عملية استيراد يومية. قم بالترقية إلى Pro للحصول على عدد غير محدود من عمليات الاستيراد اليومية."
+  },
+  "popup_dailyLimitExceeded_upgradeButton": {
+    "message": "الترقية إلى Pro"
+  },
+  "popup_dailyLimitExceeded_freeUserMessage": {
+    "message": "يمكن للمستخدمين المجانيين الاستيراد حتى 20 مرة في اليوم. قم بالترقية إلى Pro للحصول على عمليات استيراد غير محدودة."
+  },
+  "bulkImport_selectAll": {
+    "message": "تحديد الكل"
+  },
+  "bulkImport_enterLinks": {
+    "message": "أدخل الروابط (واحد في كل سطر)"
+  },
+  "bulkImport_linksPlaceholder": {
+    "message": "https://example.com/page1\nhttps://example.com/page2"
+  },
+  "bulkImport_grantPermission": {
+    "message": "يرجى منح الإذن للوصول إلى علامات تبويب المتصفح الخاص بك."
+  },
+  "bulkImport_grantPermissionButton": {
+    "message": "منح الإذن"
+  },
+  "bulkImport_youtubePlaylistPlaceholder": {
+    "message": "أدخل رابط قائمة تشغيل YouTube"
+  },
+  "bulkImport_parseButton": {
+    "message": "تحليل"
+  },
+  "bulkImport_parsingButton": {
+    "message": "جارٍ التحليل..."
+  },
+  "bulkImport_rssFeedPlaceholder": {
+    "message": "أدخل رابط RSS Feed"
+  },
+  "bulkImport_chooseNotebook": {
+    "message": "1. اختر دفتر ملاحظات"
+  },
+  "bulkImport_addSources": {
+    "message": "2. إضافة مصادر"
+  },
+  "bulkImport_linksTab": {
+    "message": "روابط"
+  },
+  "bulkImport_browserTabsTab": {
+    "message": "علامات تبويب المتصفح"
+  },
+  "bulkImport_browserTabsTabLocked": {
+    "message": "علامات تبويب المتصفح 🔒"
+  },
+  "bulkImport_youtubePlaylistTab": {
+    "message": "قائمة تشغيل YouTube"
+  },
+  "bulkImport_youtubePlaylistTabLocked": {
+    "message": "قائمة تشغيل YouTube 🔒"
+  },
+  "bulkImport_rssFeedTab": {
+    "message": "RSS Feed"
+  },
+  "bulkImport_rssFeedTabLocked": {
+    "message": "RSS Feed 🔒"
+  },
+  "bulkImport_pageLinksTab": {
+    "message": "روابط الصفحة"
+  },
+  "bulkImport_pageLinksTabLocked": {
+    "message": "روابط الصفحة 🔒"
+  },
+  "bulkImport_pageLinksPlaceholder": {
+    "message": "أدخل عنوان URL للصفحة لاستخراج الروابط"
+  },
+  "bulkImport_failedToParsePageLinks": {
+    "message": "فشل في تحليل روابط الصفحة: $1"
+  },
+  "bulkImport_importButton": {
+    "message": "استيراد"
+  },
+  "bulkImport_importButtonWithCount": {
+    "message": "استيراد ($1 عنصر)"
+  },
+  "bulkImport_openNotebook": {
+    "message": "فتح دفتر الملاحظات"
+  },
+  "bulkImport_continueImport": {
+    "message": "متابعة الاستيراد"
+  },
+  "bulkImport_importComplete": {
+    "message": "اكتمل الاستيراد! $1 نجح، $2 فشل."
+  },
+  "bulkImport_proFeatureOnly": {
+    "message": "هذه الميزة متاحة فقط لمستخدمي Premium."
+  },
+  "bulkImport_upgradeButton": {
+    "message": "ترقية"
+  },
+  "bulkImport_freeUserLinksLimit": {
+    "message": "يمكن للمستخدمين المجانيين استيراد ما يصل إلى $1 روابط في المرة الواحدة. قم بالترقية إلى Pro لاستيراد المزيد."
+  },
+  "bulkImport_failedToParseYoutube": {
+    "message": "فشل في تحليل قائمة تشغيل YouTube: $1"
+  },
+  "bulkImport_failedToParseRss": {
+    "message": "فشل في تحليل RSS Feed: $1"
+  },
+  "sidebar_bulkImport": {
+    "message": "الاستيراد المجمع"
+  },
+  "sidebar_signIn": {
+    "message": "تسجيل الدخول"
+  },
+  "sidebar_tools": {
+    "message": "أدوات"
+  },
+  "sidebar_notebooks": {
+    "message": "دفاتر الملاحظات"
+  },
+  "sidebar_podcasts": {
+    "message": "البودكاست"
+  },
+  "bulkImport_searchLinksPlaceholder": {
+    "message": "البحث عن عنوان الرابط أو عنوان URL..."
+  },
+  "bulkImport_noLinksFound": {
+    "message": "لم يتم العثور على روابط مطابقة"
+  },
+  "notebooks_title": {
+    "message": "العنوان"
+  },
+  "notebooks_sources": {
+    "message": "المصادر"
+  },
+  "notebooks_audioOverview": {
+    "message": "نظرة عامة صوتية"
+  },
+  "notebooks_loading": {
+    "message": "جارٍ تحميل دفاتر الملاحظات..."
+  },
+  "notebooks_showingCount": {
+    "message": "عرض $1 دفتر ملاحظات"
+  },
+  "download_success": {
+    "message": "تم التحميل!"
+  },
+  "download_failed": {
+    "message": "فشل في التحميل"
+  },
+  "download_loading": {
+    "message": "جاري التنزيل..."
+  },
+  "notebooks_selected": {
+    "message": "تم تحديد $1 دفتر ملاحظات"
+  },
+  "notebooks_deleteSelected": {
+    "message": "حذف $1 دفاتر ملاحظات"
+  },
+  "notebooks_confirmDelete": {
+    "message": "تأكيد الحذف"
+  },
+  "notebooks_confirmDeleteMessage": {
+    "message": "هل أنت متأكد من أنك تريد حذف $1 دفتر ملاحظات؟ لا يمكن التراجع عن هذا الإجراء."
+  },
+  "notebooks_cancel": {
+    "message": "إلغاء"
+  },
+  "notebooks_delete": {
+    "message": "حذف"
+  },
+  "notebooks_deleting": {
+    "message": "جاري حذف $1..."
+  },
+  "notebooks_deleteSuccess": {
+    "message": "تم حذف $1 دفتر ملاحظات بنجاح"
+  },
+  "notebooks_deleteFailed": {
+    "message": "فشل في حذف دفاتر الملاحظات"
+  },
+  "podcasts_title": {
+    "message": "البودكاست"
+  },
+  "podcasts_description": {
+    "message": "استمع إلى ملخصاتك الصوتية في أي مكان كبودكاست"
+  },
+  "podcasts_createButton": {
+    "message": "إنشاء بودكاست"
+  },
+  "podcasts_uploadEpisodesButton": {
+    "message": "رفع الحلقات"
+  },
+  "podcasts_rssButton": {
+    "message": "RSS"
+  },
+  "podcasts_deleteButton": {
+    "message": "حذف"
+  },
+  "podcasts_cancelButton": {
+    "message": "إلغاء"
+  },
+  "podcasts_createDialogTitle": {
+    "message": "إنشاء بودكاست جديد"
+  },
+  "podcasts_titlePlaceholder": {
+    "message": "أدخل عنوان البودكاست"
+  },
+  "podcasts_creating": {
+    "message": "جاري الإنشاء..."
+  },
+  "podcasts_create": {
+    "message": "إنشاء"
+  },
+  "podcasts_deleting": {
+    "message": "جاري الحذف..."
+  },
+  "podcasts_loadingPodcasts": {
+    "message": "جاري تحميل البودكاست..."
+  },
+  "podcasts_loadingEpisodes": {
+    "message": "جاري تحميل الحلقات..."
+  },
+  "podcasts_noEpisodes": {
+    "message": "لا توجد بودكاست بعد. أنشئ أول بودكاست!"
+  },
+  "podcasts_episodeCount": {
+    "message": "$1 حلقة"
+  },
+  "podcasts_episodeCountPlural": {
+    "message": "$1 حلقات"
+  },
+  "podcasts_createFailed": {
+    "message": "فشل في إنشاء البودكاست"
+  },
+  "podcasts_episodeDeleteSuccess": {
+    "message": "تم حذف الحلقة بنجاح"
+  },
+  "podcasts_episodeDeleteFailed": {
+    "message": "فشل في حذف الحلقة"
+  },
+  "podcasts_rssCopied": {
+    "message": "تم نسخ رابط RSS إلى الحافظة"
+  },
+  "podcasts_rssCopyFailed": {
+    "message": "فشل في نسخ رابط RSS"
+  },
+  "podcasts_deleteSuccess": {
+    "message": "تم حذف البودكاست بنجاح"
+  },
+  "podcasts_deleteFailed": {
+    "message": "فشل في حذف البودكاست"
+  },
+  "podcasts_deleteConfirm": {
+    "message": "هل أنت متأكد من أنك تريد حذف هذا البودكاست؟"
+  },
+  "podcasts_deleteEpisodeConfirm": {
+    "message": "هل أنت متأكد من أنك تريد حذف \"$1\"؟"
+  },
+  "podcasts_deletingEpisode": {
+    "message": "جاري حذف الحلقة..."
+  },
+  "podcasts_paidFeature_title": {
+    "message": "البودكاست"
+  },
+  "podcasts_paidFeature_description": {
+    "message": "استمع إلى ملخصاتك الصوتية في أي مكان كبودكاست"
+  },
+  "podcasts_paidFeature_createTitle": {
+    "message": "إنشاء بودكاست"
+  },
+  "podcasts_paidFeature_createDescription": {
+    "message": "أنشئ بودكاست للاستماع إلى ملخصاتك الصوتية"
+  },
+  "podcasts_paidFeature_uploadTitle": {
+    "message": "رفع الصوت"
+  },
+  "podcasts_paidFeature_uploadDescription": {
+    "message": "ارفع ملخصاتك الصوتية وأنشئ حلقات"
+  },
+  "podcasts_paidFeature_rssTitle": {
+    "message": "خلاصات RSS"
+  },
+  "podcasts_paidFeature_rssDescription": {
+    "message": "توليد تلقائي لخلاصات RSS لتطبيقات البودكاست"
+  },
+  "podcasts_paidFeature_upgradeButton": {
+    "message": "ترقية إلى Pro للوصول إلى البودكاست"
+  },
+  "uploadEpisodes_dialogTitle": {
+    "message": "رفع الحلقات إلى $1"
+  },
+  "uploadEpisodes_dragDropText": {
+    "message": "اسحب وأفلت ملفات الصوت هنا، أو"
+  },
+  "uploadEpisodes_clickToBrowse": {
+    "message": "انقر للتصفح"
+  },
+  "uploadEpisodes_supportedFormats": {
+    "message": "يدعم MP3، WAV، M4A، AAC، OGG، FLAC (حد أقصى 10 ملفات)"
+  },
+  "uploadEpisodes_tipPrefix": {
+    "message": "💡 نصيحة: يمكنك أيضًا إضافة نظرات عامة صوتية مباشرة إلى البودكاست من صفحة"
+  },
+  "uploadEpisodes_tipNotebooks": {
+    "message": "دفاتر الملاحظات"
+  },
+  "uploadEpisodes_uploadingProgress": {
+    "message": "جارٍ رفع الحلقات..."
+  },
+  "uploadEpisodes_episodesToUpload": {
+    "message": "الحلقات المراد رفعها ($1/10)"
+  },
+  "uploadEpisodes_episodeTitlePlaceholder": {
+    "message": "عنوان الحلقة"
+  },
+  "uploadEpisodes_cancel": {
+    "message": "إلغاء"
+  },
+  "uploadEpisodes_uploadButton": {
+    "message": "رفع $1 حلقة"
+  },
+  "uploadEpisodes_uploadButtonPlural": {
+    "message": "رفع $1 حلقات"
+  },
+  "uploadEpisodes_uploading": {
+    "message": "جارٍ الرفع..."
+  },
+  "uploadEpisodes_errorAudioOnly": {
+    "message": "يرجى اختيار ملفات الصوت فقط"
+  },
+  "uploadEpisodes_errorMaxFiles": {
+    "message": "الحد الأقصى 10 ملفات مسموح"
+  },
+  "uploadEpisodes_errorUploadFailed": {
+    "message": "فشل في رفع الحلقات"
+  },
+  "uploadEpisodes_successMessage": {
+    "message": "تم رفع $1 حلقة بنجاح"
+  },
+  "uploadEpisodes_successMessagePlural": {
+    "message": "تم رفع $1 حلقات بنجاح"
+  },
+  "podcasts_editSuccess": {
+    "message": "تم تحديث البودكاست بنجاح"
+  },
+  "podcasts_editFailed": {
+    "message": "فشل في تحديث البودكاست"
+  },
+  "podcasts_editDialogTitle": {
+    "message": "تعديل البودكاست"
+  },
+  "podcasts_editButton": {
+    "message": "تعديل"
+  },
+  "podcasts_save": {
+    "message": "حفظ"
+  },
+  "podcasts_saving": {
+    "message": "جارٍ الحفظ..."
+  },
+  "notebooks_addToPodcast_loading": {
+    "message": "جارٍ الإضافة إلى البودكاست..."
+  },
+  "notebooks_addToPodcast_success": {
+    "message": "تمت الإضافة بنجاح إلى البودكاست"
+  },
+  "notebooks_addToPodcast_failed": {
+    "message": "فشل في الإضافة إلى البودكاست"
+  },
+  "notebooks_addToPodcast_createPodcast": {
+    "message": "إنشاء بودكاست"
+  },
+  "notebooks_addToPodcast_managePodcasts": {
+    "message": "إدارة البودكاست"
+  },
+  "notebooks_addToPodcast_step1": {
+    "message": "جارٍ الحصول على نظرة عامة على الصوت..."
+  },
+  "notebooks_addToPodcast_step2": {
+    "message": "جارٍ التحويل إلى MP3..."
+  },
+  "notebooks_addToPodcast_step3": {
+    "message": "جارٍ رفع الصوت..."
+  },
+  "notebooks_addToPodcast_step4": {
+    "message": "جارٍ إنشاء الحلقة..."
+  },
+  "notebooks_addToPodcast_tooltip": {
+    "message": "إضافة إلى البودكاست"
+  },
+  "notebooks_audioOverview_generateTooltip": {
+    "message": "إنشاء نظرة عامة صوتية"
+  },
+  "notebooks_audioOverview_generatingTooltip": {
+    "message": "جارٍ إنشاء النظرة العامة الصوتية..."
+  },
+  "notebooks_audioOverview_generateStarted": {
+    "message": "بدأ إنشاء النظرة العامة الصوتية"
+  },
+  "notebooks_audioOverview_generateFailed": {
+    "message": "فشل في إنشاء النظرة العامة الصوتية"
+  },
+  "notebooks_tags": {
+    "message": "العلامات"
+  },
+  "notebooks_editDialog_title": {
+    "message": "تحرير المفكرة"
+  },
+  "notebooks_editDialog_addTagPlaceholder": {
+    "message": "إضافة علامة..."
+  },
+  "notebooks_editDialog_cancel": {
+    "message": "إلغاء"
+  },
+  "notebooks_editDialog_saving": {
+    "message": "جاري الحفظ..."
+  },
+  "notebooks_editDialog_saveChanges": {
+    "message": "حفظ التغييرات"
+  },
+  "notebooks_editDialog_tagsUpdatedSuccess": {
+    "message": "تم تحديث العلامات بنجاح"
+  },
+  "notebooks_editDialog_tagsUpdateFailed": {
+    "message": "فشل في تحديث العلامات"
+  },
+  "notebooks_searchTitle_placeholder": {
+    "message": "البحث في العنوان..."
+  }
+}

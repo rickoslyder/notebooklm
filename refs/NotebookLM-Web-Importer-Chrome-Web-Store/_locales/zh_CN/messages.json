@@ -1,0 +1,503 @@
+{
+  "extName": {
+    "message": "NotebookLM 网页导入器"
+  },
+  "extDescription": {
+    "message": "一键将网页和 YouTube 视频导入到 NotebookLM"
+  },
+  "popup_defaultNotebookTitle": {
+    "message": "无标题"
+  },
+  "popup_importToNotebookLM_title": {
+    "message": "导入到 NotebookLM"
+  },
+  "popup_notebookSelect_placeholder": {
+    "message": "选择笔记本"
+  },
+  "popup_notebookSelect_searchPlaceholder": {
+    "message": "搜索笔记本..."
+  },
+  "popup_notebookSelect_empty": {
+    "message": "未找到笔记本。"
+  },
+  "popup_addToNotebook_button": {
+    "message": "添加到笔记本"
+  },
+  "popup_createNewNotebook_button": {
+    "message": "创建新笔记本"
+  },
+  "popup_feedback_button": {
+    "message": "反馈"
+  },
+  "popup_requireLogin_title": {
+    "message": "帐户未连接"
+  },
+  "popup_requireLogin_button": {
+    "message": "登录 NotebookLM"
+  },
+  "popup_importSuccess_title": {
+    "message": "导入成功"
+  },
+  "popup_importSuccess_button": {
+    "message": "打开笔记本"
+  },
+  "popup_options_title": {
+    "message": "选项"
+  },
+  "popup_options_autoAudioOverview": {
+    "message": "自动创建音频概览"
+  },
+  "popup_options_autoOpenNotebook": {
+    "message": "导入后自动打开笔记本"
+  },
+  "popup_options_account": {
+    "message": "账户"
+  },
+  "popup_bulkImport_button": {
+    "message": "批量导入"
+  },
+  "popup_notebooks_management_button": {
+    "message": "管理笔记本"
+  },
+  "popup_podcasts_button": {
+    "message": "播客"
+  },
+  "popup_ratingRequest_title": {
+    "message": "喜欢这个扩展吗？"
+  },
+  "popup_ratingRequest_rateButton": {
+    "message": "给5星好评"
+  },
+  "popup_ratingRequest_laterButton": {
+    "message": "稍后再说"
+  },
+  "popup_dailyLimitExceeded_title": {
+    "message": "已达每日导入限制"
+  },
+  "popup_dailyLimitExceeded_message": {
+    "message": "您今天已使用 $1 / $2 次导入。升级到 Pro 版本获得无限每日导入。"
+  },
+  "popup_dailyLimitExceeded_upgradeButton": {
+    "message": "升级到 Pro 版本"
+  },
+  "popup_dailyLimitExceeded_freeUserMessage": {
+    "message": "免费用户每天最多可导入 20 次。升级到 Pro 版本以获得无限导入。"
+  },
+  "bulkImport_selectAll": {
+    "message": "全选"
+  },
+  "bulkImport_enterLinks": {
+    "message": "输入链接（每行一个）"
+  },
+  "bulkImport_linksPlaceholder": {
+    "message": "https://example.com/page1\nhttps://example.com/page2"
+  },
+  "bulkImport_grantPermission": {
+    "message": "请授予访问浏览器标签页的权限。"
+  },
+  "bulkImport_grantPermissionButton": {
+    "message": "授予权限"
+  },
+  "bulkImport_youtubePlaylistPlaceholder": {
+    "message": "输入 YouTube 播放列表 URL"
+  },
+  "bulkImport_parseButton": {
+    "message": "解析"
+  },
+  "bulkImport_parsingButton": {
+    "message": "解析中..."
+  },
+  "bulkImport_rssFeedPlaceholder": {
+    "message": "输入 RSS Feed URL"
+  },
+  "bulkImport_chooseNotebook": {
+    "message": "1. 选择笔记本"
+  },
+  "bulkImport_addSources": {
+    "message": "2. 添加资源"
+  },
+  "bulkImport_linksTab": {
+    "message": "链接"
+  },
+  "bulkImport_browserTabsTab": {
+    "message": "浏览器标签页"
+  },
+  "bulkImport_browserTabsTabLocked": {
+    "message": "浏览器标签页 🔒"
+  },
+  "bulkImport_youtubePlaylistTab": {
+    "message": "YouTube 播放列表"
+  },
+  "bulkImport_youtubePlaylistTabLocked": {
+    "message": "YouTube 播放列表 🔒"
+  },
+  "bulkImport_rssFeedTab": {
+    "message": "RSS Feed"
+  },
+  "bulkImport_rssFeedTabLocked": {
+    "message": "RSS Feed 🔒"
+  },
+  "bulkImport_pageLinksTab": {
+    "message": "页面链接"
+  },
+  "bulkImport_pageLinksTabLocked": {
+    "message": "页面链接 🔒"
+  },
+  "bulkImport_pageLinksPlaceholder": {
+    "message": "输入网页 URL 来提取链接"
+  },
+  "bulkImport_failedToParsePageLinks": {
+    "message": "解析页面链接失败：$1"
+  },
+  "bulkImport_importButton": {
+    "message": "导入"
+  },
+  "bulkImport_importButtonWithCount": {
+    "message": "导入（$1 项）"
+  },
+  "bulkImport_openNotebook": {
+    "message": "打开笔记本"
+  },
+  "bulkImport_continueImport": {
+    "message": "继续导入"
+  },
+  "bulkImport_importComplete": {
+    "message": "导入完成！$1 成功，$2 失败。"
+  },
+  "bulkImport_proFeatureOnly": {
+    "message": "此功能仅对 Premium 用户开放。"
+  },
+  "bulkImport_upgradeButton": {
+    "message": "升级"
+  },
+  "bulkImport_freeUserLinksLimit": {
+    "message": "免费用户一次最多可导入 $1 个链接。升级到 Pro 以导入更多链接。"
+  },
+  "bulkImport_failedToParseYoutube": {
+    "message": "解析 YouTube 播放列表失败：$1"
+  },
+  "bulkImport_failedToParseRss": {
+    "message": "解析 RSS Feed 失败：$1"
+  },
+  "sidebar_bulkImport": {
+    "message": "批量导入"
+  },
+  "sidebar_signIn": {
+    "message": "登录"
+  },
+  "sidebar_tools": {
+    "message": "工具"
+  },
+  "sidebar_notebooks": {
+    "message": "笔记本"
+  },
+  "sidebar_podcasts": {
+    "message": "播客"
+  },
+  "bulkImport_searchLinksPlaceholder": {
+    "message": "搜索链接标题或URL..."
+  },
+  "bulkImport_noLinksFound": {
+    "message": "未找到匹配的链接"
+  },
+  "notebooks_title": {
+    "message": "标题"
+  },
+  "notebooks_sources": {
+    "message": "来源"
+  },
+  "notebooks_audioOverview": {
+    "message": "音频概览"
+  },
+  "notebooks_loading": {
+    "message": "正在加载笔记本..."
+  },
+  "notebooks_showingCount": {
+    "message": "显示 $1 个笔记本"
+  },
+  "download_success": {
+    "message": "下载完成！"
+  },
+  "download_failed": {
+    "message": "下载失败"
+  },
+  "download_loading": {
+    "message": "正在下载..."
+  },
+  "notebooks_selected": {
+    "message": "已选择 $1 个笔记本"
+  },
+  "notebooks_deleteSelected": {
+    "message": "删除 $1 个笔记本"
+  },
+  "notebooks_confirmDelete": {
+    "message": "确认删除"
+  },
+  "notebooks_confirmDeleteMessage": {
+    "message": "确定要删除 $1 个笔记本吗？此操作无法撤销。"
+  },
+  "notebooks_cancel": {
+    "message": "取消"
+  },
+  "notebooks_delete": {
+    "message": "删除"
+  },
+  "notebooks_deleting": {
+    "message": "正在删除第 $1 个..."
+  },
+  "notebooks_deleteSuccess": {
+    "message": "成功删除 $1 个笔记本"
+  },
+  "notebooks_deleteFailed": {
+    "message": "删除笔记本失败"
+  },
+  "podcasts_title": {
+    "message": "播客"
+  },
+  "podcasts_description": {
+    "message": "随时随地以播客形式收听您的音频概览"
+  },
+  "podcasts_createButton": {
+    "message": "创建播客"
+  },
+  "podcasts_uploadEpisodesButton": {
+    "message": "上传单集"
+  },
+  "podcasts_rssButton": {
+    "message": "RSS"
+  },
+  "podcasts_deleteButton": {
+    "message": "删除"
+  },
+  "podcasts_cancelButton": {
+    "message": "取消"
+  },
+  "podcasts_createDialogTitle": {
+    "message": "创建新播客"
+  },
+  "podcasts_titlePlaceholder": {
+    "message": "输入播客标题"
+  },
+  "podcasts_creating": {
+    "message": "创建中..."
+  },
+  "podcasts_create": {
+    "message": "创建"
+  },
+  "podcasts_deleting": {
+    "message": "删除中..."
+  },
+  "podcasts_loadingPodcasts": {
+    "message": "正在加载播客..."
+  },
+  "podcasts_loadingEpisodes": {
+    "message": "正在加载单集..."
+  },
+  "podcasts_noEpisodes": {
+    "message": "还没有播客。创建您的第一个播客！"
+  },
+  "podcasts_episodeCount": {
+    "message": "$1 个单集"
+  },
+  "podcasts_episodeCountPlural": {
+    "message": "$1 个单集"
+  },
+  "podcasts_createFailed": {
+    "message": "创建播客失败"
+  },
+  "podcasts_episodeDeleteSuccess": {
+    "message": "单集删除成功"
+  },
+  "podcasts_episodeDeleteFailed": {
+    "message": "删除单集失败"
+  },
+  "podcasts_rssCopied": {
+    "message": "RSS URL 已复制到剪贴板"
+  },
+  "podcasts_rssCopyFailed": {
+    "message": "复制 RSS URL 失败"
+  },
+  "podcasts_deleteSuccess": {
+    "message": "播客删除成功"
+  },
+  "podcasts_deleteFailed": {
+    "message": "删除播客失败"
+  },
+  "podcasts_deleteConfirm": {
+    "message": "确定要删除这个播客吗？"
+  },
+  "podcasts_deleteEpisodeConfirm": {
+    "message": "确定要删除\"$1\"吗？"
+  },
+  "podcasts_deletingEpisode": {
+    "message": "正在删除单集..."
+  },
+  "podcasts_paidFeature_title": {
+    "message": "播客"
+  },
+  "podcasts_paidFeature_description": {
+    "message": "随时随地以播客形式收听您的音频概览"
+  },
+  "podcasts_paidFeature_createTitle": {
+    "message": "创建播客"
+  },
+  "podcasts_paidFeature_createDescription": {
+    "message": "创建播客来收听您的音频概览"
+  },
+  "podcasts_paidFeature_uploadTitle": {
+    "message": "上传音频"
+  },
+  "podcasts_paidFeature_uploadDescription": {
+    "message": "上传您的音频概览并创建单集"
+  },
+  "podcasts_paidFeature_rssTitle": {
+    "message": "RSS 订阅源"
+  },
+  "podcasts_paidFeature_rssDescription": {
+    "message": "自动为播客应用生成 RSS 订阅源"
+  },
+  "podcasts_paidFeature_upgradeButton": {
+    "message": "升级到 Pro 版以使用播客功能"
+  },
+  "uploadEpisodes_dialogTitle": {
+    "message": "上传单集到 $1"
+  },
+  "uploadEpisodes_dragDropText": {
+    "message": "拖拽音频文件到这里，或"
+  },
+  "uploadEpisodes_clickToBrowse": {
+    "message": "点击浏览"
+  },
+  "uploadEpisodes_supportedFormats": {
+    "message": "支持 MP3、WAV、M4A、AAC、OGG、FLAC 格式（最多 10 个文件）"
+  },
+  "uploadEpisodes_tipPrefix": {
+    "message": "💡 提示：您也可以在"
+  },
+  "uploadEpisodes_tipNotebooks": {
+    "message": "笔记本页面直接添加音频概览到播客"
+  },
+  "uploadEpisodes_uploadingProgress": {
+    "message": "正在上传单集..."
+  },
+  "uploadEpisodes_episodesToUpload": {
+    "message": "待上传单集（$1/10）"
+  },
+  "uploadEpisodes_episodeTitlePlaceholder": {
+    "message": "单集标题"
+  },
+  "uploadEpisodes_cancel": {
+    "message": "取消"
+  },
+  "uploadEpisodes_uploadButton": {
+    "message": "上传 $1 个单集"
+  },
+  "uploadEpisodes_uploadButtonPlural": {
+    "message": "上传 $1 个单集"
+  },
+  "uploadEpisodes_uploading": {
+    "message": "上传中..."
+  },
+  "uploadEpisodes_errorAudioOnly": {
+    "message": "请只选择音频文件"
+  },
+  "uploadEpisodes_errorMaxFiles": {
+    "message": "最多只能选择 10 个文件"
+  },
+  "uploadEpisodes_errorUploadFailed": {
+    "message": "上传单集失败"
+  },
+  "uploadEpisodes_successMessage": {
+    "message": "成功上传 $1 个单集"
+  },
+  "uploadEpisodes_successMessagePlural": {
+    "message": "成功上传 $1 个单集"
+  },
+  "podcasts_editSuccess": {
+    "message": "播客更新成功"
+  },
+  "podcasts_editFailed": {
+    "message": "更新播客失败"
+  },
+  "podcasts_editDialogTitle": {
+    "message": "编辑播客"
+  },
+  "podcasts_editButton": {
+    "message": "编辑"
+  },
+  "podcasts_save": {
+    "message": "保存"
+  },
+  "podcasts_saving": {
+    "message": "保存中..."
+  },
+  "notebooks_addToPodcast_loading": {
+    "message": "正在添加到播客..."
+  },
+  "notebooks_addToPodcast_success": {
+    "message": "成功添加到播客"
+  },
+  "notebooks_addToPodcast_failed": {
+    "message": "添加到播客失败"
+  },
+  "notebooks_addToPodcast_createPodcast": {
+    "message": "创建播客"
+  },
+  "notebooks_addToPodcast_managePodcasts": {
+    "message": "管理播客"
+  },
+  "notebooks_addToPodcast_step1": {
+    "message": "正在获取音频概览..."
+  },
+  "notebooks_addToPodcast_step2": {
+    "message": "正在转换为MP3..."
+  },
+  "notebooks_addToPodcast_step3": {
+    "message": "正在上传音频..."
+  },
+  "notebooks_addToPodcast_step4": {
+    "message": "正在创建单集..."
+  },
+  "notebooks_addToPodcast_tooltip": {
+    "message": "添加到播客"
+  },
+  "notebooks_audioOverview_generateTooltip": {
+    "message": "生成音频概述"
+  },
+  "notebooks_audioOverview_generatingTooltip": {
+    "message": "正在生成音频概述..."
+  },
+  "notebooks_audioOverview_generateStarted": {
+    "message": "音频概述生成已开始"
+  },
+  "notebooks_audioOverview_generateFailed": {
+    "message": "音频概述生成失败"
+  },
+  "notebooks_tags": {
+    "message": "标签"
+  },
+  "notebooks_editDialog_title": {
+    "message": "编辑笔记本"
+  },
+  "notebooks_editDialog_addTagPlaceholder": {
+    "message": "添加标签..."
+  },
+  "notebooks_editDialog_cancel": {
+    "message": "取消"
+  },
+  "notebooks_editDialog_saving": {
+    "message": "保存中..."
+  },
+  "notebooks_editDialog_saveChanges": {
+    "message": "保存更改"
+  },
+  "notebooks_editDialog_tagsUpdatedSuccess": {
+    "message": "标签更新成功"
+  },
+  "notebooks_editDialog_tagsUpdateFailed": {
+    "message": "更新标签失败"
+  },
+  "notebooks_searchTitle_placeholder": {
+    "message": "搜索标题..."
+  }
+}

@@ -1,0 +1,503 @@
+{
+  "extName": {
+    "message": "Importador Web do NotebookLM"
+  },
+  "extDescription": {
+    "message": "Importe páginas da web e vídeos do YouTube para o NotebookLM com um clique"
+  },
+  "popup_defaultNotebookTitle": {
+    "message": "Sem título"
+  },
+  "popup_importToNotebookLM_title": {
+    "message": "Importar para o NotebookLM"
+  },
+  "popup_notebookSelect_placeholder": {
+    "message": "Escolha um caderno"
+  },
+  "popup_notebookSelect_searchPlaceholder": {
+    "message": "Pesquisar cadernos..."
+  },
+  "popup_notebookSelect_empty": {
+    "message": "Nenhum caderno encontrado."
+  },
+  "popup_addToNotebook_button": {
+    "message": "Adicionar ao caderno"
+  },
+  "popup_createNewNotebook_button": {
+    "message": "Criar novo caderno"
+  },
+  "popup_feedback_button": {
+    "message": "Feedback"
+  },
+  "popup_requireLogin_title": {
+    "message": "Conta não conectada"
+  },
+  "popup_requireLogin_button": {
+    "message": "Fazer login no NotebookLM"
+  },
+  "popup_importSuccess_title": {
+    "message": "Importação bem-sucedida"
+  },
+  "popup_importSuccess_button": {
+    "message": "Abrir caderno"
+  },
+  "popup_options_title": {
+    "message": "Opções"
+  },
+  "popup_options_autoAudioOverview": {
+    "message": "Criar automaticamente visão geral do áudio"
+  },
+  "popup_options_autoOpenNotebook": {
+    "message": "Abrir notebook automaticamente após importar"
+  },
+  "popup_options_account": {
+    "message": "Conta"
+  },
+  "popup_bulkImport_button": {
+    "message": "Importação em Lote"
+  },
+  "popup_notebooks_management_button": {
+    "message": "Gerenciar cadernos"
+  },
+  "popup_podcasts_button": {
+    "message": "Podcasts"
+  },
+  "popup_ratingRequest_title": {
+    "message": "Gostando da extensão?"
+  },
+  "popup_ratingRequest_rateButton": {
+    "message": "Avaliar com 5 estrelas"
+  },
+  "popup_ratingRequest_laterButton": {
+    "message": "Talvez mais tarde"
+  },
+  "popup_dailyLimitExceeded_title": {
+    "message": "Limite diário de importação atingido"
+  },
+  "popup_dailyLimitExceeded_message": {
+    "message": "Você usou $1 de $2 importações diárias. Atualize para Pro para importações diárias ilimitadas."
+  },
+  "popup_dailyLimitExceeded_upgradeButton": {
+    "message": "Atualizar para Pro"
+  },
+  "popup_dailyLimitExceeded_freeUserMessage": {
+    "message": "Usuários gratuitos podem importar até 20 vezes por dia. Atualize para Pro para importações ilimitadas."
+  },
+  "bulkImport_selectAll": {
+    "message": "Selecionar tudo"
+  },
+  "bulkImport_enterLinks": {
+    "message": "Digite os links (um por linha)"
+  },
+  "bulkImport_linksPlaceholder": {
+    "message": "https://example.com/page1\nhttps://example.com/page2"
+  },
+  "bulkImport_grantPermission": {
+    "message": "Por favor, conceda a permissão para acessar as abas do seu navegador."
+  },
+  "bulkImport_grantPermissionButton": {
+    "message": "Conceder permissão"
+  },
+  "bulkImport_youtubePlaylistPlaceholder": {
+    "message": "Digite a URL da playlist do YouTube"
+  },
+  "bulkImport_parseButton": {
+    "message": "Analisar"
+  },
+  "bulkImport_parsingButton": {
+    "message": "Analisando..."
+  },
+  "bulkImport_rssFeedPlaceholder": {
+    "message": "Digite a URL do RSS Feed"
+  },
+  "bulkImport_chooseNotebook": {
+    "message": "1. Escolha um caderno"
+  },
+  "bulkImport_addSources": {
+    "message": "2. Adicionar fontes"
+  },
+  "bulkImport_linksTab": {
+    "message": "Links"
+  },
+  "bulkImport_browserTabsTab": {
+    "message": "Abas do navegador"
+  },
+  "bulkImport_browserTabsTabLocked": {
+    "message": "Abas do navegador 🔒"
+  },
+  "bulkImport_youtubePlaylistTab": {
+    "message": "Playlist do YouTube"
+  },
+  "bulkImport_youtubePlaylistTabLocked": {
+    "message": "Playlist do YouTube 🔒"
+  },
+  "bulkImport_rssFeedTab": {
+    "message": "RSS Feed"
+  },
+  "bulkImport_rssFeedTabLocked": {
+    "message": "RSS Feed 🔒"
+  },
+  "bulkImport_pageLinksTab": {
+    "message": "Links da Página"
+  },
+  "bulkImport_pageLinksTabLocked": {
+    "message": "Links da Página 🔒"
+  },
+  "bulkImport_pageLinksPlaceholder": {
+    "message": "Digite a URL da página web para extrair links"
+  },
+  "bulkImport_failedToParsePageLinks": {
+    "message": "Falha ao analisar links da página: $1"
+  },
+  "bulkImport_importButton": {
+    "message": "Importar"
+  },
+  "bulkImport_importButtonWithCount": {
+    "message": "Importar ($1 itens)"
+  },
+  "bulkImport_openNotebook": {
+    "message": "Abrir caderno"
+  },
+  "bulkImport_continueImport": {
+    "message": "Continuar importação"
+  },
+  "bulkImport_importComplete": {
+    "message": "Importação concluída! $1 bem-sucedidos, $2 falharam."
+  },
+  "bulkImport_proFeatureOnly": {
+    "message": "Este recurso está disponível apenas para usuários Premium."
+  },
+  "bulkImport_upgradeButton": {
+    "message": "Fazer upgrade"
+  },
+  "bulkImport_freeUserLinksLimit": {
+    "message": "Usuários gratuitos podem importar até $1 links por vez. Faça upgrade para Pro para importar mais."
+  },
+  "bulkImport_failedToParseYoutube": {
+    "message": "Falha ao analisar a playlist do YouTube: $1"
+  },
+  "bulkImport_failedToParseRss": {
+    "message": "Falha ao analisar o RSS Feed: $1"
+  },
+  "sidebar_bulkImport": {
+    "message": "Importação em lote"
+  },
+  "sidebar_signIn": {
+    "message": "Entrar"
+  },
+  "sidebar_tools": {
+    "message": "Ferramentas"
+  },
+  "sidebar_notebooks": {
+    "message": "Cadernos"
+  },
+  "sidebar_podcasts": {
+    "message": "Podcasts"
+  },
+  "bulkImport_searchLinksPlaceholder": {
+    "message": "Pesquisar título ou URL do link..."
+  },
+  "bulkImport_noLinksFound": {
+    "message": "Nenhum link correspondente encontrado"
+  },
+  "notebooks_title": {
+    "message": "Título"
+  },
+  "notebooks_sources": {
+    "message": "Fontes"
+  },
+  "notebooks_audioOverview": {
+    "message": "Visão Geral do Áudio"
+  },
+  "notebooks_loading": {
+    "message": "Carregando cadernos..."
+  },
+  "notebooks_showingCount": {
+    "message": "Mostrando $1 cadernos"
+  },
+  "download_success": {
+    "message": "Baixado!"
+  },
+  "download_failed": {
+    "message": "Falha no download"
+  },
+  "download_loading": {
+    "message": "Baixando..."
+  },
+  "notebooks_selected": {
+    "message": "$1 caderno(s) selecionado(s)"
+  },
+  "notebooks_deleteSelected": {
+    "message": "Excluir $1 cadernos"
+  },
+  "notebooks_confirmDelete": {
+    "message": "Confirmar exclusão"
+  },
+  "notebooks_confirmDeleteMessage": {
+    "message": "Tem certeza de que deseja excluir $1 caderno(s)? Esta ação não pode ser desfeita."
+  },
+  "notebooks_cancel": {
+    "message": "Cancelar"
+  },
+  "notebooks_delete": {
+    "message": "Excluir"
+  },
+  "notebooks_deleting": {
+    "message": "Excluindo $1..."
+  },
+  "notebooks_deleteSuccess": {
+    "message": "$1 caderno(s) excluído(s) com sucesso"
+  },
+  "notebooks_deleteFailed": {
+    "message": "Falha ao excluir cadernos"
+  },
+  "podcasts_title": {
+    "message": "Podcasts"
+  },
+  "podcasts_description": {
+    "message": "Ouça suas visões gerais de áudio em qualquer lugar como podcasts"
+  },
+  "podcasts_createButton": {
+    "message": "Criar podcast"
+  },
+  "podcasts_uploadEpisodesButton": {
+    "message": "Enviar episódios"
+  },
+  "podcasts_rssButton": {
+    "message": "RSS"
+  },
+  "podcasts_deleteButton": {
+    "message": "Excluir"
+  },
+  "podcasts_cancelButton": {
+    "message": "Cancelar"
+  },
+  "podcasts_createDialogTitle": {
+    "message": "Criar novo podcast"
+  },
+  "podcasts_titlePlaceholder": {
+    "message": "Digite o título do podcast"
+  },
+  "podcasts_creating": {
+    "message": "Criando..."
+  },
+  "podcasts_create": {
+    "message": "Criar"
+  },
+  "podcasts_deleting": {
+    "message": "Excluindo..."
+  },
+  "podcasts_loadingPodcasts": {
+    "message": "Carregando podcasts..."
+  },
+  "podcasts_loadingEpisodes": {
+    "message": "Carregando episódios..."
+  },
+  "podcasts_noEpisodes": {
+    "message": "Ainda não há podcasts. Crie o seu primeiro!"
+  },
+  "podcasts_episodeCount": {
+    "message": "$1 episódio"
+  },
+  "podcasts_episodeCountPlural": {
+    "message": "$1 episódios"
+  },
+  "podcasts_createFailed": {
+    "message": "Falha ao criar podcast"
+  },
+  "podcasts_episodeDeleteSuccess": {
+    "message": "Episódio excluído com sucesso"
+  },
+  "podcasts_episodeDeleteFailed": {
+    "message": "Falha ao excluir episódio"
+  },
+  "podcasts_rssCopied": {
+    "message": "URL RSS copiada para a área de transferência"
+  },
+  "podcasts_rssCopyFailed": {
+    "message": "Falha ao copiar URL RSS"
+  },
+  "podcasts_deleteSuccess": {
+    "message": "Podcast excluído com sucesso"
+  },
+  "podcasts_deleteFailed": {
+    "message": "Falha ao excluir podcast"
+  },
+  "podcasts_deleteConfirm": {
+    "message": "Tem certeza de que deseja excluir este podcast?"
+  },
+  "podcasts_deleteEpisodeConfirm": {
+    "message": "Tem certeza de que deseja excluir \"$1\"?"
+  },
+  "podcasts_deletingEpisode": {
+    "message": "Excluindo episódio..."
+  },
+  "podcasts_paidFeature_title": {
+    "message": "Podcasts"
+  },
+  "podcasts_paidFeature_description": {
+    "message": "Ouça suas visões gerais de áudio em qualquer lugar como podcasts"
+  },
+  "podcasts_paidFeature_createTitle": {
+    "message": "Criar podcast"
+  },
+  "podcasts_paidFeature_createDescription": {
+    "message": "Crie um podcast para ouvir suas visões gerais de áudio"
+  },
+  "podcasts_paidFeature_uploadTitle": {
+    "message": "Enviar áudio"
+  },
+  "podcasts_paidFeature_uploadDescription": {
+    "message": "Envie suas visões gerais de áudio e crie episódios"
+  },
+  "podcasts_paidFeature_rssTitle": {
+    "message": "Feeds RSS"
+  },
+  "podcasts_paidFeature_rssDescription": {
+    "message": "Gere automaticamente feeds RSS para aplicativos de podcast"
+  },
+  "podcasts_paidFeature_upgradeButton": {
+    "message": "Atualizar para Pro para acessar podcasts"
+  },
+  "uploadEpisodes_dialogTitle": {
+    "message": "Enviar episódios para $1"
+  },
+  "uploadEpisodes_dragDropText": {
+    "message": "Arraste e solte arquivos de áudio aqui, ou"
+  },
+  "uploadEpisodes_clickToBrowse": {
+    "message": "clique para navegar"
+  },
+  "uploadEpisodes_supportedFormats": {
+    "message": "Suporta MP3, WAV, M4A, AAC, OGG, FLAC (Máx. 10 arquivos)"
+  },
+  "uploadEpisodes_tipPrefix": {
+    "message": "💡 Dica: Você também pode adicionar visões gerais de áudio diretamente aos podcasts da página de"
+  },
+  "uploadEpisodes_tipNotebooks": {
+    "message": "Cadernos"
+  },
+  "uploadEpisodes_uploadingProgress": {
+    "message": "Enviando episódios..."
+  },
+  "uploadEpisodes_episodesToUpload": {
+    "message": "Episódios para enviar ($1/10)"
+  },
+  "uploadEpisodes_episodeTitlePlaceholder": {
+    "message": "Título do episódio"
+  },
+  "uploadEpisodes_cancel": {
+    "message": "Cancelar"
+  },
+  "uploadEpisodes_uploadButton": {
+    "message": "Enviar $1 episódio"
+  },
+  "uploadEpisodes_uploadButtonPlural": {
+    "message": "Enviar $1 episódios"
+  },
+  "uploadEpisodes_uploading": {
+    "message": "Enviando..."
+  },
+  "uploadEpisodes_errorAudioOnly": {
+    "message": "Por favor, selecione apenas arquivos de áudio"
+  },
+  "uploadEpisodes_errorMaxFiles": {
+    "message": "Máximo de 10 arquivos permitidos"
+  },
+  "uploadEpisodes_errorUploadFailed": {
+    "message": "Falha ao enviar episódios"
+  },
+  "uploadEpisodes_successMessage": {
+    "message": "$1 episódio enviado com sucesso"
+  },
+  "uploadEpisodes_successMessagePlural": {
+    "message": "$1 episódios enviados com sucesso"
+  },
+  "podcasts_editSuccess": {
+    "message": "Podcast atualizado com sucesso"
+  },
+  "podcasts_editFailed": {
+    "message": "Falha ao atualizar o podcast"
+  },
+  "podcasts_editDialogTitle": {
+    "message": "Editar podcast"
+  },
+  "podcasts_editButton": {
+    "message": "Editar"
+  },
+  "podcasts_save": {
+    "message": "Salvar"
+  },
+  "podcasts_saving": {
+    "message": "Salvando..."
+  },
+  "notebooks_addToPodcast_loading": {
+    "message": "Adicionando ao podcast..."
+  },
+  "notebooks_addToPodcast_success": {
+    "message": "Adicionado com sucesso ao podcast"
+  },
+  "notebooks_addToPodcast_failed": {
+    "message": "Falha ao adicionar ao podcast"
+  },
+  "notebooks_addToPodcast_createPodcast": {
+    "message": "Criar podcast"
+  },
+  "notebooks_addToPodcast_managePodcasts": {
+    "message": "Gerenciar podcasts"
+  },
+  "notebooks_addToPodcast_step1": {
+    "message": "Obtendo visão geral do áudio..."
+  },
+  "notebooks_addToPodcast_step2": {
+    "message": "Convertendo para MP3..."
+  },
+  "notebooks_addToPodcast_step3": {
+    "message": "Enviando áudio..."
+  },
+  "notebooks_addToPodcast_step4": {
+    "message": "Criando episódio..."
+  },
+  "notebooks_addToPodcast_tooltip": {
+    "message": "Adicionar ao podcast"
+  },
+  "notebooks_audioOverview_generateTooltip": {
+    "message": "Gerar resumo de áudio"
+  },
+  "notebooks_audioOverview_generatingTooltip": {
+    "message": "Gerando resumo de áudio..."
+  },
+  "notebooks_audioOverview_generateStarted": {
+    "message": "Geração do resumo de áudio iniciada"
+  },
+  "notebooks_audioOverview_generateFailed": {
+    "message": "Falha ao gerar resumo de áudio"
+  },
+  "notebooks_tags": {
+    "message": "Tags"
+  },
+  "notebooks_editDialog_title": {
+    "message": "Editar caderno"
+  },
+  "notebooks_editDialog_addTagPlaceholder": {
+    "message": "Adicionar tag..."
+  },
+  "notebooks_editDialog_cancel": {
+    "message": "Cancelar"
+  },
+  "notebooks_editDialog_saving": {
+    "message": "Salvando..."
+  },
+  "notebooks_editDialog_saveChanges": {
+    "message": "Salvar alterações"
+  },
+  "notebooks_editDialog_tagsUpdatedSuccess": {
+    "message": "Tags atualizadas com sucesso"
+  },
+  "notebooks_editDialog_tagsUpdateFailed": {
+    "message": "Falha ao atualizar as tags"
+  },
+  "notebooks_searchTitle_placeholder": {
+    "message": "Pesquisar título..."
+  }
+}

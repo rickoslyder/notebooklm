@@ -1,0 +1,503 @@
+{
+  "extName": {
+    "message": "NotebookLM Web Importer"
+  },
+  "extDescription": {
+    "message": "WebページとYouTube動画をNotebookLMにインポートする"
+  },
+  "popup_defaultNotebookTitle": {
+    "message": "無題"
+  },
+  "popup_importToNotebookLM_title": {
+    "message": "NotebookLMにインポート"
+  },
+  "popup_notebookSelect_placeholder": {
+    "message": "ノートブックを選択"
+  },
+  "popup_notebookSelect_searchPlaceholder": {
+    "message": "ノートブックを検索..."
+  },
+  "popup_notebookSelect_empty": {
+    "message": "ノートブックが見つかりません。"
+  },
+  "popup_addToNotebook_button": {
+    "message": "ノートブックに追加"
+  },
+  "popup_createNewNotebook_button": {
+    "message": "新しいノートブックを作成"
+  },
+  "popup_feedback_button": {
+    "message": "フィードバック"
+  },
+  "popup_requireLogin_title": {
+    "message": "アカウントが接続されていません"
+  },
+  "popup_requireLogin_button": {
+    "message": "NotebookLMにログイン"
+  },
+  "popup_importSuccess_title": {
+    "message": "インポートに成功しました"
+  },
+  "popup_importSuccess_button": {
+    "message": "ノートブックを開く"
+  },
+  "popup_options_title": {
+    "message": "オプション"
+  },
+  "popup_options_autoAudioOverview": {
+    "message": "音声概要を自動的に作成"
+  },
+  "popup_options_autoOpenNotebook": {
+    "message": "インポート後に自動的にノートブックを開く"
+  },
+  "popup_options_account": {
+    "message": "アカウント"
+  },
+  "popup_bulkImport_button": {
+    "message": "一括インポート"
+  },
+  "popup_notebooks_management_button": {
+    "message": "ノートブック管理"
+  },
+  "popup_podcasts_button": {
+    "message": "ポッドキャスト"
+  },
+  "popup_ratingRequest_title": {
+    "message": "拡張機能を気に入っていますか？"
+  },
+  "popup_ratingRequest_rateButton": {
+    "message": "5つ星を付ける"
+  },
+  "popup_ratingRequest_laterButton": {
+    "message": "また今度"
+  },
+  "popup_dailyLimitExceeded_title": {
+    "message": "1日のインポート制限に達しました"
+  },
+  "popup_dailyLimitExceeded_message": {
+    "message": "1日のインポート回数$2回のうち$1回を使用しました。無制限のインポートにはProにアップグレードしてください。"
+  },
+  "popup_dailyLimitExceeded_upgradeButton": {
+    "message": "Proにアップグレード"
+  },
+  "popup_dailyLimitExceeded_freeUserMessage": {
+    "message": "無料ユーザーは1日最大20回までインポートできます。無制限インポートにはProにアップグレードしてください。"
+  },
+  "bulkImport_selectAll": {
+    "message": "すべて選択"
+  },
+  "bulkImport_enterLinks": {
+    "message": "リンクを入力（1行に1つ）"
+  },
+  "bulkImport_linksPlaceholder": {
+    "message": "https://example.com/page1\nhttps://example.com/page2"
+  },
+  "bulkImport_grantPermission": {
+    "message": "ブラウザタブへのアクセス許可を付与してください。"
+  },
+  "bulkImport_grantPermissionButton": {
+    "message": "許可を付与"
+  },
+  "bulkImport_youtubePlaylistPlaceholder": {
+    "message": "YouTubeプレイリストURLを入力"
+  },
+  "bulkImport_parseButton": {
+    "message": "解析"
+  },
+  "bulkImport_parsingButton": {
+    "message": "解析中..."
+  },
+  "bulkImport_rssFeedPlaceholder": {
+    "message": "RSS Feed URLを入力"
+  },
+  "bulkImport_chooseNotebook": {
+    "message": "1. ノートブックを選択"
+  },
+  "bulkImport_addSources": {
+    "message": "2. ソースを追加"
+  },
+  "bulkImport_linksTab": {
+    "message": "リンク"
+  },
+  "bulkImport_browserTabsTab": {
+    "message": "ブラウザタブ"
+  },
+  "bulkImport_browserTabsTabLocked": {
+    "message": "ブラウザタブ 🔒"
+  },
+  "bulkImport_youtubePlaylistTab": {
+    "message": "YouTubeプレイリスト"
+  },
+  "bulkImport_youtubePlaylistTabLocked": {
+    "message": "YouTubeプレイリスト 🔒"
+  },
+  "bulkImport_rssFeedTab": {
+    "message": "RSS Feed"
+  },
+  "bulkImport_rssFeedTabLocked": {
+    "message": "RSS Feed 🔒"
+  },
+  "bulkImport_pageLinksTab": {
+    "message": "ページリンク"
+  },
+  "bulkImport_pageLinksTabLocked": {
+    "message": "ページリンク 🔒"
+  },
+  "bulkImport_pageLinksPlaceholder": {
+    "message": "リンクを抽出するWebページのURLを入力"
+  },
+  "bulkImport_failedToParsePageLinks": {
+    "message": "ページリンクの解析に失敗しました：$1"
+  },
+  "bulkImport_importButton": {
+    "message": "インポート"
+  },
+  "bulkImport_importButtonWithCount": {
+    "message": "インポート（$1件）"
+  },
+  "bulkImport_openNotebook": {
+    "message": "ノートブックを開く"
+  },
+  "bulkImport_continueImport": {
+    "message": "インポートを続行"
+  },
+  "bulkImport_importComplete": {
+    "message": "インポート完了！$1件成功、$2件失敗。"
+  },
+  "bulkImport_proFeatureOnly": {
+    "message": "この機能はPremiumユーザーのみ利用可能です。"
+  },
+  "bulkImport_upgradeButton": {
+    "message": "アップグレード"
+  },
+  "bulkImport_freeUserLinksLimit": {
+    "message": "無料ユーザーは一度に最大$1個のリンクをインポートできます。より多くのリンクをインポートするにはProにアップグレードしてください。"
+  },
+  "bulkImport_failedToParseYoutube": {
+    "message": "YouTubeプレイリストの解析に失敗しました：$1"
+  },
+  "bulkImport_failedToParseRss": {
+    "message": "RSS Feedの解析に失敗しました：$1"
+  },
+  "sidebar_bulkImport": {
+    "message": "一括インポート"
+  },
+  "sidebar_signIn": {
+    "message": "サインイン"
+  },
+  "sidebar_tools": {
+    "message": "ツール"
+  },
+  "sidebar_notebooks": {
+    "message": "ノートブック"
+  },
+  "sidebar_podcasts": {
+    "message": "ポッドキャスト"
+  },
+  "bulkImport_searchLinksPlaceholder": {
+    "message": "リンクタイトルまたはURLを検索..."
+  },
+  "bulkImport_noLinksFound": {
+    "message": "該当するリンクが見つかりません"
+  },
+  "notebooks_title": {
+    "message": "タイトル"
+  },
+  "notebooks_sources": {
+    "message": "ソース"
+  },
+  "notebooks_audioOverview": {
+    "message": "音声概要"
+  },
+  "notebooks_loading": {
+    "message": "ノートブックを読み込み中..."
+  },
+  "notebooks_showingCount": {
+    "message": "$1 個のノートブックを表示"
+  },
+  "download_success": {
+    "message": "ダウンロード完了！"
+  },
+  "download_failed": {
+    "message": "ダウンロードに失敗しました"
+  },
+  "download_loading": {
+    "message": "ダウンロード中..."
+  },
+  "notebooks_selected": {
+    "message": "$1 個のノートブックが選択されています"
+  },
+  "notebooks_deleteSelected": {
+    "message": "$1 個のノートブックを削除"
+  },
+  "notebooks_confirmDelete": {
+    "message": "削除の確認"
+  },
+  "notebooks_confirmDeleteMessage": {
+    "message": "$1 個のノートブックを削除してもよろしいですか？この操作は元に戻せません。"
+  },
+  "notebooks_cancel": {
+    "message": "キャンセル"
+  },
+  "notebooks_delete": {
+    "message": "削除"
+  },
+  "notebooks_deleting": {
+    "message": "第 $1 個を削除中..."
+  },
+  "notebooks_deleteSuccess": {
+    "message": "$1 個のノートブックを正常に削除しました"
+  },
+  "notebooks_deleteFailed": {
+    "message": "ノートブックの削除に失敗しました"
+  },
+  "podcasts_title": {
+    "message": "ポッドキャスト"
+  },
+  "podcasts_description": {
+    "message": "音声概要をどこでもポッドキャストとして聴くことができます"
+  },
+  "podcasts_createButton": {
+    "message": "ポッドキャストを作成"
+  },
+  "podcasts_uploadEpisodesButton": {
+    "message": "エピソードをアップロード"
+  },
+  "podcasts_rssButton": {
+    "message": "RSS"
+  },
+  "podcasts_deleteButton": {
+    "message": "削除"
+  },
+  "podcasts_cancelButton": {
+    "message": "キャンセル"
+  },
+  "podcasts_createDialogTitle": {
+    "message": "新しいポッドキャストを作成"
+  },
+  "podcasts_titlePlaceholder": {
+    "message": "ポッドキャストのタイトルを入力"
+  },
+  "podcasts_creating": {
+    "message": "作成中..."
+  },
+  "podcasts_create": {
+    "message": "作成"
+  },
+  "podcasts_deleting": {
+    "message": "削除中..."
+  },
+  "podcasts_loadingPodcasts": {
+    "message": "ポッドキャストを読み込み中..."
+  },
+  "podcasts_loadingEpisodes": {
+    "message": "エピソードを読み込み中..."
+  },
+  "podcasts_noEpisodes": {
+    "message": "まだポッドキャストがありません。最初のポッドキャストを作成しましょう！"
+  },
+  "podcasts_episodeCount": {
+    "message": "$1 エピソード"
+  },
+  "podcasts_episodeCountPlural": {
+    "message": "$1 エピソード"
+  },
+  "podcasts_createFailed": {
+    "message": "ポッドキャストの作成に失敗しました"
+  },
+  "podcasts_episodeDeleteSuccess": {
+    "message": "エピソードが正常に削除されました"
+  },
+  "podcasts_episodeDeleteFailed": {
+    "message": "エピソードの削除に失敗しました"
+  },
+  "podcasts_rssCopied": {
+    "message": "RSS URLがクリップボードにコピーされました"
+  },
+  "podcasts_rssCopyFailed": {
+    "message": "RSS URLのコピーに失敗しました"
+  },
+  "podcasts_deleteSuccess": {
+    "message": "ポッドキャストが正常に削除されました"
+  },
+  "podcasts_deleteFailed": {
+    "message": "ポッドキャストの削除に失敗しました"
+  },
+  "podcasts_deleteConfirm": {
+    "message": "このポッドキャストを削除してもよろしいですか？"
+  },
+  "podcasts_deleteEpisodeConfirm": {
+    "message": "\"$1\"を削除してもよろしいですか？"
+  },
+  "podcasts_deletingEpisode": {
+    "message": "エピソードを削除中..."
+  },
+  "podcasts_paidFeature_title": {
+    "message": "ポッドキャスト"
+  },
+  "podcasts_paidFeature_description": {
+    "message": "音声概要をどこでもポッドキャストとして聴くことができます"
+  },
+  "podcasts_paidFeature_createTitle": {
+    "message": "ポッドキャストを作成"
+  },
+  "podcasts_paidFeature_createDescription": {
+    "message": "音声概要を聴くためのポッドキャストを作成します"
+  },
+  "podcasts_paidFeature_uploadTitle": {
+    "message": "音声をアップロード"
+  },
+  "podcasts_paidFeature_uploadDescription": {
+    "message": "音声概要をアップロードしてエピソードを作成します"
+  },
+  "podcasts_paidFeature_rssTitle": {
+    "message": "RSSフィード"
+  },
+  "podcasts_paidFeature_rssDescription": {
+    "message": "ポッドキャストアプリ用のRSSフィードを自動生成します"
+  },
+  "podcasts_paidFeature_upgradeButton": {
+    "message": "Proにアップグレードしてポッドキャストにアクセス"
+  },
+  "uploadEpisodes_dialogTitle": {
+    "message": "$1 にエピソードをアップロード"
+  },
+  "uploadEpisodes_dragDropText": {
+    "message": "オーディオファイルをここにドラッグ＆ドロップするか、"
+  },
+  "uploadEpisodes_clickToBrowse": {
+    "message": "クリックして参照"
+  },
+  "uploadEpisodes_supportedFormats": {
+    "message": "MP3、WAV、M4A、AAC、OGG、FLAC をサポート（最大10ファイル）"
+  },
+  "uploadEpisodes_tipPrefix": {
+    "message": "💡 ヒント："
+  },
+  "uploadEpisodes_tipNotebooks": {
+    "message": "ノートブックページから直接ポッドキャストに音声概要を追加することもできます"
+  },
+  "uploadEpisodes_uploadingProgress": {
+    "message": "エピソードをアップロード中..."
+  },
+  "uploadEpisodes_episodesToUpload": {
+    "message": "アップロード予定のエピソード（$1/10）"
+  },
+  "uploadEpisodes_episodeTitlePlaceholder": {
+    "message": "エピソードタイトル"
+  },
+  "uploadEpisodes_cancel": {
+    "message": "キャンセル"
+  },
+  "uploadEpisodes_uploadButton": {
+    "message": "$1 エピソードをアップロード"
+  },
+  "uploadEpisodes_uploadButtonPlural": {
+    "message": "$1 エピソードをアップロード"
+  },
+  "uploadEpisodes_uploading": {
+    "message": "アップロード中..."
+  },
+  "uploadEpisodes_errorAudioOnly": {
+    "message": "オーディオファイルのみを選択してください"
+  },
+  "uploadEpisodes_errorMaxFiles": {
+    "message": "最大10ファイルまでです"
+  },
+  "uploadEpisodes_errorUploadFailed": {
+    "message": "エピソードのアップロードに失敗しました"
+  },
+  "uploadEpisodes_successMessage": {
+    "message": "$1 エピソードを正常にアップロードしました"
+  },
+  "uploadEpisodes_successMessagePlural": {
+    "message": "$1 エピソードを正常にアップロードしました"
+  },
+  "podcasts_editSuccess": {
+    "message": "ポッドキャストが正常に更新されました"
+  },
+  "podcasts_editFailed": {
+    "message": "ポッドキャストの更新に失敗しました"
+  },
+  "podcasts_editDialogTitle": {
+    "message": "ポッドキャストを編集"
+  },
+  "podcasts_editButton": {
+    "message": "編集"
+  },
+  "podcasts_save": {
+    "message": "保存"
+  },
+  "podcasts_saving": {
+    "message": "保存中..."
+  },
+  "notebooks_addToPodcast_loading": {
+    "message": "ポッドキャストに追加中..."
+  },
+  "notebooks_addToPodcast_success": {
+    "message": "ポッドキャストに正常に追加されました"
+  },
+  "notebooks_addToPodcast_failed": {
+    "message": "ポッドキャストへの追加に失敗しました"
+  },
+  "notebooks_addToPodcast_createPodcast": {
+    "message": "ポッドキャストを作成"
+  },
+  "notebooks_addToPodcast_managePodcasts": {
+    "message": "ポッドキャストを管理"
+  },
+  "notebooks_addToPodcast_step1": {
+    "message": "音声概要を取得中..."
+  },
+  "notebooks_addToPodcast_step2": {
+    "message": "MP3に変換中..."
+  },
+  "notebooks_addToPodcast_step3": {
+    "message": "音声をアップロード中..."
+  },
+  "notebooks_addToPodcast_step4": {
+    "message": "エピソードを作成中..."
+  },
+  "notebooks_addToPodcast_tooltip": {
+    "message": "ポッドキャストに追加"
+  },
+  "notebooks_audioOverview_generateTooltip": {
+    "message": "音声概要を生成"
+  },
+  "notebooks_audioOverview_generatingTooltip": {
+    "message": "音声概要を生成中..."
+  },
+  "notebooks_audioOverview_generateStarted": {
+    "message": "音声概要の生成を開始しました"
+  },
+  "notebooks_audioOverview_generateFailed": {
+    "message": "音声概要の生成に失敗しました"
+  },
+  "notebooks_tags": {
+    "message": "タグ"
+  },
+  "notebooks_editDialog_title": {
+    "message": "ノートブックを編集"
+  },
+  "notebooks_editDialog_addTagPlaceholder": {
+    "message": "タグを追加..."
+  },
+  "notebooks_editDialog_cancel": {
+    "message": "キャンセル"
+  },
+  "notebooks_editDialog_saving": {
+    "message": "保存中..."
+  },
+  "notebooks_editDialog_saveChanges": {
+    "message": "変更を保存"
+  },
+  "notebooks_editDialog_tagsUpdatedSuccess": {
+    "message": "タグが正常に更新されました"
+  },
+  "notebooks_editDialog_tagsUpdateFailed": {
+    "message": "タグの更新に失敗しました"
+  },
+  "notebooks_searchTitle_placeholder": {
+    "message": "タイトルを検索..."
+  }
+}

@@ -1,0 +1,503 @@
+{
+  "extName": {
+    "message": "NotebookLM 웹 가져오기 도구"
+  },
+  "extDescription": {
+    "message": "웹페이지와 YouTube 동영상을 한 번에 NotebookLM으로 가져오기"
+  },
+  "popup_defaultNotebookTitle": {
+    "message": "제목 없음"
+  },
+  "popup_importToNotebookLM_title": {
+    "message": "NotebookLM으로 가져오기"
+  },
+  "popup_notebookSelect_placeholder": {
+    "message": "노트북 선택"
+  },
+  "popup_notebookSelect_searchPlaceholder": {
+    "message": "노트북 검색..."
+  },
+  "popup_notebookSelect_empty": {
+    "message": "노트북을 찾을 수 없습니다."
+  },
+  "popup_addToNotebook_button": {
+    "message": "노트북에 추가"
+  },
+  "popup_createNewNotebook_button": {
+    "message": "새 노트북 만들기"
+  },
+  "popup_feedback_button": {
+    "message": "피드백"
+  },
+  "popup_requireLogin_title": {
+    "message": "계정이 연결되지 않았습니다"
+  },
+  "popup_requireLogin_button": {
+    "message": "NotebookLM에 로그인"
+  },
+  "popup_importSuccess_title": {
+    "message": "가져오기 성공"
+  },
+  "popup_importSuccess_button": {
+    "message": "노트북 열기"
+  },
+  "popup_options_title": {
+    "message": "옵션"
+  },
+  "popup_options_autoAudioOverview": {
+    "message": "오디오 개요 자동 생성"
+  },
+  "popup_options_autoOpenNotebook": {
+    "message": "가져오기 후 자동으로 노트북 열기"
+  },
+  "popup_options_account": {
+    "message": "계정"
+  },
+  "popup_bulkImport_button": {
+    "message": "일괄 가져오기"
+  },
+  "popup_notebooks_management_button": {
+    "message": "노트북 관리"
+  },
+  "popup_podcasts_button": {
+    "message": "팟캐스트"
+  },
+  "popup_ratingRequest_title": {
+    "message": "확장 프로그램이 마음에 드시나요？"
+  },
+  "popup_ratingRequest_rateButton": {
+    "message": "5점 평점 주기"
+  },
+  "popup_ratingRequest_laterButton": {
+    "message": "나중에"
+  },
+  "popup_dailyLimitExceeded_title": {
+    "message": "일일 가져오기 한도 도달"
+  },
+  "popup_dailyLimitExceeded_message": {
+    "message": "일일 가져오기 $2회 중 $1회를 사용했습니다. 무제한 일일 가져오기를 위해 Pro로 업그레이드하세요."
+  },
+  "popup_dailyLimitExceeded_upgradeButton": {
+    "message": "Pro로 업그레이드"
+  },
+  "popup_dailyLimitExceeded_freeUserMessage": {
+    "message": "무료 사용자는 하루에 최대 20번까지 가져올 수 있습니다. 무제한 가져오기를 위해 Pro로 업그레이드하세요."
+  },
+  "bulkImport_selectAll": {
+    "message": "모두 선택"
+  },
+  "bulkImport_enterLinks": {
+    "message": "링크 입력 (한 줄에 하나씩)"
+  },
+  "bulkImport_linksPlaceholder": {
+    "message": "https://example.com/page1\nhttps://example.com/page2"
+  },
+  "bulkImport_grantPermission": {
+    "message": "브라우저 탭에 접근할 수 있는 권한을 부여해주세요."
+  },
+  "bulkImport_grantPermissionButton": {
+    "message": "권한 부여"
+  },
+  "bulkImport_youtubePlaylistPlaceholder": {
+    "message": "YouTube 재생목록 URL 입력"
+  },
+  "bulkImport_parseButton": {
+    "message": "구문 분석"
+  },
+  "bulkImport_parsingButton": {
+    "message": "구문 분석 중..."
+  },
+  "bulkImport_rssFeedPlaceholder": {
+    "message": "RSS Feed URL 입력"
+  },
+  "bulkImport_chooseNotebook": {
+    "message": "1. 노트북 선택"
+  },
+  "bulkImport_addSources": {
+    "message": "2. 소스 추가"
+  },
+  "bulkImport_linksTab": {
+    "message": "링크"
+  },
+  "bulkImport_browserTabsTab": {
+    "message": "브라우저 탭"
+  },
+  "bulkImport_browserTabsTabLocked": {
+    "message": "브라우저 탭 🔒"
+  },
+  "bulkImport_youtubePlaylistTab": {
+    "message": "YouTube 재생목록"
+  },
+  "bulkImport_youtubePlaylistTabLocked": {
+    "message": "YouTube 재생목록 🔒"
+  },
+  "bulkImport_rssFeedTab": {
+    "message": "RSS Feed"
+  },
+  "bulkImport_rssFeedTabLocked": {
+    "message": "RSS Feed 🔒"
+  },
+  "bulkImport_pageLinksTab": {
+    "message": "페이지 링크"
+  },
+  "bulkImport_pageLinksTabLocked": {
+    "message": "페이지 링크 🔒"
+  },
+  "bulkImport_pageLinksPlaceholder": {
+    "message": "링크를 추출할 웹페이지 URL을 입력하세요"
+  },
+  "bulkImport_failedToParsePageLinks": {
+    "message": "페이지 링크 분석 실패: $1"
+  },
+  "bulkImport_importButton": {
+    "message": "가져오기"
+  },
+  "bulkImport_importButtonWithCount": {
+    "message": "가져오기 ($1개 항목)"
+  },
+  "bulkImport_openNotebook": {
+    "message": "노트북 열기"
+  },
+  "bulkImport_continueImport": {
+    "message": "가져오기 계속"
+  },
+  "bulkImport_importComplete": {
+    "message": "가져오기 완료! $1개 성공, $2개 실패."
+  },
+  "bulkImport_proFeatureOnly": {
+    "message": "이 기능은 Premium 사용자만 이용할 수 있습니다."
+  },
+  "bulkImport_upgradeButton": {
+    "message": "업그레이드"
+  },
+  "bulkImport_freeUserLinksLimit": {
+    "message": "무료 사용자는 한 번에 최대 $1개의 링크를 가져올 수 있습니다. 더 많은 링크를 가져오려면 Pro로 업그레이드하세요."
+  },
+  "bulkImport_failedToParseYoutube": {
+    "message": "YouTube 재생목록 구문 분석 실패: $1"
+  },
+  "bulkImport_failedToParseRss": {
+    "message": "RSS Feed 구문 분석 실패: $1"
+  },
+  "sidebar_bulkImport": {
+    "message": "일괄 가져오기"
+  },
+  "sidebar_signIn": {
+    "message": "로그인"
+  },
+  "sidebar_tools": {
+    "message": "도구"
+  },
+  "sidebar_notebooks": {
+    "message": "노트북"
+  },
+  "sidebar_podcasts": {
+    "message": "팟캐스트"
+  },
+  "bulkImport_searchLinksPlaceholder": {
+    "message": "링크 제목 또는 URL 검색..."
+  },
+  "bulkImport_noLinksFound": {
+    "message": "일치하는 링크를 찾을 수 없습니다"
+  },
+  "notebooks_title": {
+    "message": "제목"
+  },
+  "notebooks_sources": {
+    "message": "소스"
+  },
+  "notebooks_audioOverview": {
+    "message": "오디오 개요"
+  },
+  "notebooks_loading": {
+    "message": "노트북 로딩 중..."
+  },
+  "notebooks_showingCount": {
+    "message": "$1개의 노트북 표시"
+  },
+  "download_success": {
+    "message": "다운로드 완료!"
+  },
+  "download_failed": {
+    "message": "다운로드 실패"
+  },
+  "download_loading": {
+    "message": "다운로드 중..."
+  },
+  "notebooks_selected": {
+    "message": "$1개의 노트북이 선택됨"
+  },
+  "notebooks_deleteSelected": {
+    "message": "$1개의 노트북 삭제"
+  },
+  "notebooks_confirmDelete": {
+    "message": "삭제 확인"
+  },
+  "notebooks_confirmDeleteMessage": {
+    "message": "$1개의 노트북을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다."
+  },
+  "notebooks_cancel": {
+    "message": "취소"
+  },
+  "notebooks_delete": {
+    "message": "삭제"
+  },
+  "notebooks_deleting": {
+    "message": "$1번째 삭제 중..."
+  },
+  "notebooks_deleteSuccess": {
+    "message": "$1개의 노트북이 성공적으로 삭제되었습니다"
+  },
+  "notebooks_deleteFailed": {
+    "message": "노트북 삭제 실패"
+  },
+  "podcasts_title": {
+    "message": "팟캐스트"
+  },
+  "podcasts_description": {
+    "message": "어디서나 팟캐스트로 오디오 개요를 듣기"
+  },
+  "podcasts_createButton": {
+    "message": "팟캐스트 만들기"
+  },
+  "podcasts_uploadEpisodesButton": {
+    "message": "에피소드 업로드"
+  },
+  "podcasts_rssButton": {
+    "message": "RSS"
+  },
+  "podcasts_deleteButton": {
+    "message": "삭제"
+  },
+  "podcasts_cancelButton": {
+    "message": "취소"
+  },
+  "podcasts_createDialogTitle": {
+    "message": "새 팟캐스트 만들기"
+  },
+  "podcasts_titlePlaceholder": {
+    "message": "팟캐스트 제목 입력"
+  },
+  "podcasts_creating": {
+    "message": "만드는 중..."
+  },
+  "podcasts_create": {
+    "message": "만들기"
+  },
+  "podcasts_deleting": {
+    "message": "삭제하는 중..."
+  },
+  "podcasts_loadingPodcasts": {
+    "message": "팟캐스트 로딩 중..."
+  },
+  "podcasts_loadingEpisodes": {
+    "message": "에피소드 로딩 중..."
+  },
+  "podcasts_noEpisodes": {
+    "message": "아직 팟캐스트가 없습니다. 첫 번째 팟캐스트를 만들어보세요!"
+  },
+  "podcasts_episodeCount": {
+    "message": "$1개 에피소드"
+  },
+  "podcasts_episodeCountPlural": {
+    "message": "$1개 에피소드"
+  },
+  "podcasts_createFailed": {
+    "message": "팟캐스트 생성 실패"
+  },
+  "podcasts_episodeDeleteSuccess": {
+    "message": "에피소드가 성공적으로 삭제되었습니다"
+  },
+  "podcasts_episodeDeleteFailed": {
+    "message": "에피소드 삭제 실패"
+  },
+  "podcasts_rssCopied": {
+    "message": "RSS URL이 클립보드에 복사되었습니다"
+  },
+  "podcasts_rssCopyFailed": {
+    "message": "RSS URL 복사 실패"
+  },
+  "podcasts_deleteSuccess": {
+    "message": "팟캐스트가 성공적으로 삭제되었습니다"
+  },
+  "podcasts_deleteFailed": {
+    "message": "팟캐스트 삭제 실패"
+  },
+  "podcasts_deleteConfirm": {
+    "message": "이 팟캐스트를 삭제하시겠습니까?"
+  },
+  "podcasts_deleteEpisodeConfirm": {
+    "message": "\"$1\"을(를) 삭제하시겠습니까?"
+  },
+  "podcasts_deletingEpisode": {
+    "message": "에피소드 삭제 중..."
+  },
+  "podcasts_paidFeature_title": {
+    "message": "팟캐스트"
+  },
+  "podcasts_paidFeature_description": {
+    "message": "어디서나 팟캐스트로 오디오 개요를 듣기"
+  },
+  "podcasts_paidFeature_createTitle": {
+    "message": "팟캐스트 만들기"
+  },
+  "podcasts_paidFeature_createDescription": {
+    "message": "오디오 개요를 듣기 위한 팟캐스트 만들기"
+  },
+  "podcasts_paidFeature_uploadTitle": {
+    "message": "오디오 업로드"
+  },
+  "podcasts_paidFeature_uploadDescription": {
+    "message": "오디오 개요를 업로드하고 에피소드 만들기"
+  },
+  "podcasts_paidFeature_rssTitle": {
+    "message": "RSS 피드"
+  },
+  "podcasts_paidFeature_rssDescription": {
+    "message": "팟캐스트 앱용 RSS 피드 자동 생성"
+  },
+  "podcasts_paidFeature_upgradeButton": {
+    "message": "팟캐스트에 액세스하려면 Pro로 업그레이드"
+  },
+  "uploadEpisodes_dialogTitle": {
+    "message": "$1에 에피소드 업로드"
+  },
+  "uploadEpisodes_dragDropText": {
+    "message": "오디오 파일을 여기로 드래그하거나"
+  },
+  "uploadEpisodes_clickToBrowse": {
+    "message": "클릭하여 찾아보기"
+  },
+  "uploadEpisodes_supportedFormats": {
+    "message": "MP3, WAV, M4A, AAC, OGG, FLAC 지원 (최대 10개 파일)"
+  },
+  "uploadEpisodes_tipPrefix": {
+    "message": "💡 팁:"
+  },
+  "uploadEpisodes_tipNotebooks": {
+    "message": "노트북 페이지에서 직접 팟캐스트에 오디오 개요를 추가할 수도 있습니다"
+  },
+  "uploadEpisodes_uploadingProgress": {
+    "message": "에피소드 업로드 중..."
+  },
+  "uploadEpisodes_episodesToUpload": {
+    "message": "업로드할 에피소드 ($1/10)"
+  },
+  "uploadEpisodes_episodeTitlePlaceholder": {
+    "message": "에피소드 제목"
+  },
+  "uploadEpisodes_cancel": {
+    "message": "취소"
+  },
+  "uploadEpisodes_uploadButton": {
+    "message": "$1개 에피소드 업로드"
+  },
+  "uploadEpisodes_uploadButtonPlural": {
+    "message": "$1개 에피소드 업로드"
+  },
+  "uploadEpisodes_uploading": {
+    "message": "업로드 중..."
+  },
+  "uploadEpisodes_errorAudioOnly": {
+    "message": "오디오 파일만 선택해주세요"
+  },
+  "uploadEpisodes_errorMaxFiles": {
+    "message": "최대 10개 파일까지 가능합니다"
+  },
+  "uploadEpisodes_errorUploadFailed": {
+    "message": "에피소드 업로드에 실패했습니다"
+  },
+  "uploadEpisodes_successMessage": {
+    "message": "$1개 에피소드를 성공적으로 업로드했습니다"
+  },
+  "uploadEpisodes_successMessagePlural": {
+    "message": "$1개 에피소드를 성공적으로 업로드했습니다"
+  },
+  "podcasts_editSuccess": {
+    "message": "팟캐스트가 성공적으로 업데이트되었습니다"
+  },
+  "podcasts_editFailed": {
+    "message": "팟캐스트 업데이트에 실패했습니다"
+  },
+  "podcasts_editDialogTitle": {
+    "message": "팟캐스트 편집"
+  },
+  "podcasts_editButton": {
+    "message": "편집"
+  },
+  "podcasts_save": {
+    "message": "저장"
+  },
+  "podcasts_saving": {
+    "message": "저장 중..."
+  },
+  "notebooks_addToPodcast_loading": {
+    "message": "팟캐스트에 추가 중..."
+  },
+  "notebooks_addToPodcast_success": {
+    "message": "팟캐스트에 성공적으로 추가되었습니다"
+  },
+  "notebooks_addToPodcast_failed": {
+    "message": "팟캐스트 추가에 실패했습니다"
+  },
+  "notebooks_addToPodcast_createPodcast": {
+    "message": "팟캐스트 만들기"
+  },
+  "notebooks_addToPodcast_managePodcasts": {
+    "message": "팟캐스트 관리"
+  },
+  "notebooks_addToPodcast_step1": {
+    "message": "오디오 개요 가져오는 중..."
+  },
+  "notebooks_addToPodcast_step2": {
+    "message": "MP3로 변환 중..."
+  },
+  "notebooks_addToPodcast_step3": {
+    "message": "오디오 업로드 중..."
+  },
+  "notebooks_addToPodcast_step4": {
+    "message": "에피소드 생성 중..."
+  },
+  "notebooks_addToPodcast_tooltip": {
+    "message": "팟캐스트에 추가"
+  },
+  "notebooks_audioOverview_generateTooltip": {
+    "message": "오디오 개요 생성"
+  },
+  "notebooks_audioOverview_generatingTooltip": {
+    "message": "오디오 개요 생성 중..."
+  },
+  "notebooks_audioOverview_generateStarted": {
+    "message": "오디오 개요 생성이 시작되었습니다"
+  },
+  "notebooks_audioOverview_generateFailed": {
+    "message": "오디오 개요 생성에 실패했습니다"
+  },
+  "notebooks_tags": {
+    "message": "태그"
+  },
+  "notebooks_editDialog_title": {
+    "message": "노트북 편집"
+  },
+  "notebooks_editDialog_addTagPlaceholder": {
+    "message": "태그 추가..."
+  },
+  "notebooks_editDialog_cancel": {
+    "message": "취소"
+  },
+  "notebooks_editDialog_saving": {
+    "message": "저장 중..."
+  },
+  "notebooks_editDialog_saveChanges": {
+    "message": "변경사항 저장"
+  },
+  "notebooks_editDialog_tagsUpdatedSuccess": {
+    "message": "태그가 성공적으로 업데이트되었습니다"
+  },
+  "notebooks_editDialog_tagsUpdateFailed": {
+    "message": "태그 업데이트에 실패했습니다"
+  },
+  "notebooks_searchTitle_placeholder": {
+    "message": "제목 검색..."
+  }
+}
