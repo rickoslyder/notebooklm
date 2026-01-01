@@ -5,6 +5,76 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-01-01
+
+### Added
+- **Audio Overview Generation** - NotebookLM's signature feature now accessible via MCP
+  - `generate_audio_overview` tool creates podcast-style AI discussions
+  - Optional `custom_prompt` parameter to focus the audio on specific topics
+  - Returns generation status (generating/ready) with appropriate messaging
+
+- **Audio Overview Status** - Check generation progress
+  - `get_audio_overview_status` tool returns "none", "generating", "ready", or "error"
+
+- **Download Audio Overview** - Download generated podcast MP3
+  - `download_audio_overview` tool saves the audio file locally
+  - Supports custom output path or defaults to /tmp
+
+- **Get Share Link** - Get shareable notebook URL
+  - `get_share_link` tool retrieves or constructs share URLs
+  - Shows sharing status (public/private)
+
+- **Export Chat History** - Export conversations as markdown/text
+  - `export_chat_history` tool with format options
+  - Can save to file or return content directly
+
+- **Notes Management** - Full CRUD operations for notebook notes
+  - `create_note` - Save text as a pinned note in the notebook
+  - `list_notes` - List all saved notes with previews
+  - `delete_note` - Remove notes from the notebook
+
+- **Rename Notebook** - Change notebook titles
+  - `rename_notebook` tool updates the title in NotebookLM
+  - Note: NotebookLM may auto-regenerate titles from source content
+
+- **Rename Source** - Change source display names
+  - `rename_source` tool for better organization
+
+- **Get Notebook Details** - Comprehensive notebook info
+  - `get_notebook_details` returns title, source count, audio status
+
+- **Delete Source** - Remove unwanted sources from notebooks
+  - `delete_source` tool removes a specific source by ID
+  - Navigate to Sources tab and locate source by ID or partial match
+  - Handles confirmation dialogs automatically
+
+- **Delete Notebook Permanently** - Permanently delete notebooks from NotebookLM
+  - `delete_notebook_permanently` tool (different from `remove_notebook` which only removes from library)
+  - Uses JavaScript click to handle overlay backdrop interception
+  - Also removes from local library if present
+
+- **Development Documentation** - Comprehensive guide for contributors
+  - New `docs/DEVELOPMENT.md` with testing patterns
+  - Profile copy pattern for testing without MCP restart
+  - Material chip click pattern for Angular Material UI
+  - Wait-for-button-enabled pattern for form validation
+
+- **Comprehensive Test Suite** - `test-new-features.ts`
+  - Tests all 9 major features
+  - Uses profile copy pattern for independent testing
+  - Handles NotebookLM timing issues gracefully
+
+### Fixed
+- **add_source for URL type** - Now uses textarea selector first (Website dialog uses textarea, not input)
+- **add_source for YouTube/TEXT types** - Fixed Material chip clicking using JavaScript TreeWalker pattern
+- **Insert button timing** - Added wait for validation before clicking (handles disabled button state)
+- **Delete confirmation dialogs** - Use JavaScript click to avoid overlay backdrop interception
+
+### Changed
+- **UI Automation over API** - Switched from deprecated `WIZ_global_data` API to pure UI automation
+  - More reliable across NotebookLM UI updates
+  - Uses `patchright` (anti-detection Playwright fork) for all browser automation
+
 ## [1.2.0] - 2025-11-21
 
 ### Added

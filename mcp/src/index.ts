@@ -72,7 +72,6 @@ class NotebookLMMCPServer {
         capabilities: {
           tools: {},
           resources: {},
-          resourceTemplates: {},
           prompts: {},
           completions: {}, // Required for completion/complete support
           logging: {},
@@ -331,6 +330,129 @@ class NotebookLMMCPServer {
                 notebook_id: string;
                 feed_url: string;
                 max_items?: number;
+              }
+            );
+            break;
+
+          case "delete_source":
+            result = await this.toolHandlers.handleDeleteSource(
+              args as {
+                notebook_id: string;
+                source_id: string;
+              }
+            );
+            break;
+
+          case "delete_notebook_permanently":
+            result = await this.toolHandlers.handleDeleteNotebookPermanently(
+              args as {
+                notebook_id: string;
+              }
+            );
+            break;
+
+          case "generate_audio_overview":
+            result = await this.toolHandlers.handleGenerateAudioOverview(
+              args as {
+                notebook_id: string;
+                custom_prompt?: string;
+              }
+            );
+            break;
+
+          case "get_audio_overview_status":
+            result = await this.toolHandlers.handleGetAudioOverviewStatus(
+              args as {
+                notebook_id: string;
+              }
+            );
+            break;
+
+          case "rename_notebook":
+            result = await this.toolHandlers.handleRenameNotebook(
+              args as {
+                notebook_id: string;
+                new_title: string;
+              }
+            );
+            break;
+
+          case "rename_source":
+            result = await this.toolHandlers.handleRenameSource(
+              args as {
+                notebook_id: string;
+                source_id: string;
+                new_name: string;
+              }
+            );
+            break;
+
+          case "get_notebook_details":
+            result = await this.toolHandlers.handleGetNotebookDetails(
+              args as {
+                notebook_id: string;
+              }
+            );
+            break;
+
+          // ============================================================
+          // Quick Win Tools: Audio Download, Share Link, Chat Export
+          // ============================================================
+
+          case "download_audio_overview":
+            result = await this.toolHandlers.handleDownloadAudioOverview(
+              args as {
+                notebook_id: string;
+                output_path?: string;
+              }
+            );
+            break;
+
+          case "get_share_link":
+            result = await this.toolHandlers.handleGetShareLink(
+              args as {
+                notebook_id: string;
+              }
+            );
+            break;
+
+          case "export_chat_history":
+            result = await this.toolHandlers.handleExportChatHistory(
+              args as {
+                notebook_id: string;
+                format?: "markdown" | "text";
+                output_path?: string;
+              }
+            );
+            break;
+
+          // ============================================================
+          // Notes Management Tools
+          // ============================================================
+
+          case "create_note":
+            result = await this.toolHandlers.handleCreateNote(
+              args as {
+                notebook_id: string;
+                content: string;
+                title?: string;
+              }
+            );
+            break;
+
+          case "list_notes":
+            result = await this.toolHandlers.handleListNotes(
+              args as {
+                notebook_id: string;
+              }
+            );
+            break;
+
+          case "delete_note":
+            result = await this.toolHandlers.handleDeleteNote(
+              args as {
+                notebook_id: string;
+                note_id: string;
               }
             );
             break;

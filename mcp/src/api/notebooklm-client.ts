@@ -58,9 +58,11 @@ export class NotebookLMAPIClient {
         };
       });
 
+      log.info(`  📊 WIZ data: hasWizData=${params.hasWizData}, at=${params.at ? 'present' : 'missing'}, sid=${params.sid ? 'present' : 'missing'}, url=${params.url}`);
+
       if (!params.at || !params.sid) {
         throw new Error(
-          "Session data not loaded. Please ensure a notebook is open and fully loaded."
+          `Session data not loaded. hasWizData=${params.hasWizData}, at=${!!params.at}, sid=${!!params.sid}`
         );
       }
 

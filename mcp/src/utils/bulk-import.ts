@@ -5,6 +5,7 @@
  * Based on the Chrome extension implementation.
  */
 
+import { JSDOM } from "jsdom";
 import type { BulkImportItem } from "../api/types.js";
 import { isYouTubeVideo } from "./youtube-parser.js";
 import { log } from "./logger.js";
@@ -23,9 +24,9 @@ export async function parseRSSFeed(feedUrl: string): Promise<BulkImportItem[]> {
 
     const text = await response.text();
 
-    // Parse XML
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(text, "text/xml");
+    // Parse XML using JSDOM
+    const dom = new JSDOM(text, { contentType: "text/xml" });
+    const doc = dom.window.document;
 
     // Check for parsing errors
     const parserError = doc.querySelector("parsererror");
@@ -59,11 +60,11 @@ export async function parseRSSFeed(feedUrl: string): Promise<BulkImportItem[]> {
 /**
  * Parse RSS 2.0 feed items
  */
-function parseRSSItems(doc: Document): BulkImportItem[] {
+function parseRSSItems(doc: globalThis.Document): BulkImportItem[] {
   const items: BulkImportItem[] = [];
   const itemElements = doc.querySelectorAll("item");
 
-  itemElements.forEach((item, index) => {
+  itemElements.forEach((item: Element, index: number) => {
     const title = item.querySelector("title")?.textContent?.trim() || "Untitled";
     const link = item.querySelector("link")?.textContent?.trim();
     const description = item.querySelector("description")?.textContent?.trim();
@@ -86,11 +87,11 @@ function parseRSSItems(doc: Document): BulkImportItem[] {
 /**
  * Parse Atom feed entries
  */
-function parseAtomFeed(doc: Document): BulkImportItem[] {
+function parseAtomFeed(doc: globalThis.Document): BulkImportItem[] {
   const items: BulkImportItem[] = [];
   const entries = doc.querySelectorAll("entry");
 
-  entries.forEach((entry, index) => {
+  entries.forEach((entry: Element, index: number) => {
     const title = entry.querySelector("title")?.textContent?.trim() || "Untitled";
     const link = entry.querySelector("link")?.getAttribute("href");
     const summary = entry.querySelector("summary")?.textContent?.trim();
@@ -153,7 +154,7 @@ export async function parseRSSFeedInBrowser(
         if (isAtom) {
           // Atom feed
           const entries = doc.querySelectorAll("entry");
-          entries.forEach((entry, index) => {
+          entries.forEach((entry: Element, index: number) => {
             const title =
               entry.querySelector("title")?.textContent?.trim() || "Untitled";
             const link = entry.querySelector("link")?.getAttribute("href");
@@ -171,7 +172,7 @@ export async function parseRSSFeedInBrowser(
         } else {
           // RSS feed
           const itemElements = doc.querySelectorAll("item");
-          itemElements.forEach((item, index) => {
+          itemElements.forEach((item: Element, index: number) => {
             const title =
               item.querySelector("title")?.textContent?.trim() || "Untitled";
             const link = item.querySelector("link")?.textContent?.trim();
