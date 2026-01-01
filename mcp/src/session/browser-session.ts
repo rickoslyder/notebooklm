@@ -126,9 +126,37 @@ export class BrowserSession {
         log.info(`  ℹ️  No saved sessionStorage found (fresh session)`);
       }
 
-      // Wait for NotebookLM interface to load
-      log.info(`  ⏳ Waiting for NotebookLM interface...`);
-      await this.waitForNotebookLMReady();
+      // Wait for NotebookLM interface to load (skip for home page - no chat input there)
+      const isHomePage = this.notebookUrl === "https://notebooklm.google.com/" ||
+                         this.notebookUrl === "https://notebooklm.google.com";
+      log.info(`  🔍 notebookUrl="${this.notebookUrl}", isHomePage=${isHomePage}`);
+      if (isHomePage) {
+        log.info(`  ℹ️  Home page detected - skipping chat input wait`);
+        // Wait for DOM to load (don't use networkidle - NotebookLM has persistent connections)
+        await this.page.waitForLoadState("domcontentloaded");
+        log.info(`  📍 Current URL: ${this.page.url()}`);
+
+        // Save debug screenshot
+        try {
+          await this.page.screenshot({ path: '/tmp/notebooklm-debug.png' });
+          log.info(`  📸 Screenshot saved to /tmp/notebooklm-debug.png`);
+        } catch (e) {
+          log.warning(`  ⚠️ Failed to save screenshot: ${e}`);
+        }
+
+        // Home page: just wait for the UI to be ready (no WIZ_global_data on modern NotebookLM)
+        log.info(`  ⏳ Waiting for home page UI...`);
+        try {
+          // Wait for either the "Create new" button or notebook cards to appear
+          await this.page.waitForSelector('button:has-text("Create new"), [class*="notebook"]', { timeout: 15000 });
+          log.info(`  ✅ Home page UI loaded`);
+        } catch (e) {
+          log.warning(`  ⚠️ Could not find expected UI elements, continuing anyway`);
+        }
+      } else {
+        log.info(`  ⏳ Waiting for NotebookLM interface...`);
+        await this.waitForNotebookLMReady();
+      }
 
       this.initialized = true;
       this.updateActivity();
@@ -316,7 +344,6 @@ export class BrowserSession {
       try {
         await this.page.evaluate((data) => {
           for (const [key, value] of Object.entries(data)) {
-            // @ts-expect-error - sessionStorage exists in browser context
             sessionStorage.setItem(key, value);
           }
         }, sessionData);

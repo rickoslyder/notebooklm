@@ -908,27 +908,57 @@ export class ToolHandlers {
     log.info(`  Title: "${title || "Untitled"}"`);
 
     try {
-      // Get or create a session to use for API calls
-      const session = await this.sessionManager.getOrCreateSession();
+      // Get or create a session (navigate to NotebookLM home)
+      const session = await this.sessionManager.getOrCreateSession(
+        undefined,
+        "https://notebooklm.google.com/"
+      );
       const page = session.getPage();
 
       if (!page) {
         throw new Error("No active page. Please ensure a browser session is running.");
       }
 
-      // Create API client with the page
-      const { NotebookLMAPIClient } = await import("../api/notebooklm-client.js");
-      const apiClient = new NotebookLMAPIClient(page);
+      log.info(`  📍 Current URL: ${page.url()}`);
 
-      const notebook = await apiClient.createNotebook(title);
+      // Use UI automation instead of API (NotebookLM no longer exposes WIZ_global_data)
+      log.info(`  🖱️ Looking for Create button...`);
 
-      log.success(`✅ [TOOL] create_notebook completed: ${notebook.id}`);
+      // Try clicking the "+ Create new" button in the top right
+      const createButton = page.locator('button:has-text("Create new")').first();
+      if (await createButton.isVisible({ timeout: 5000 })) {
+        log.info(`  🖱️ Clicking "Create new" button...`);
+        await createButton.click();
+      } else {
+        // Fallback: click the "Create new notebook" card
+        log.info(`  🖱️ Trying "Create new notebook" card...`);
+        const createCard = page.locator('text=Create new notebook').first();
+        await createCard.click({ timeout: 5000 });
+      }
+
+      // Wait for navigation to the new notebook
+      log.info(`  ⏳ Waiting for new notebook to load...`);
+      await page.waitForURL(/notebooklm\.google\.com\/notebook\//, { timeout: 30000 });
+
+      // Extract notebook ID from URL
+      const newUrl = page.url();
+      log.info(`  📍 New URL: ${newUrl}`);
+      const notebookIdMatch = newUrl.match(/\/notebook\/([^/?]+)/);
+      if (!notebookIdMatch) {
+        throw new Error(`Could not extract notebook ID from URL: ${newUrl}`);
+      }
+      const notebookId = notebookIdMatch[1];
+
+      // Get the notebook title from the page (or use default)
+      const notebookTitle = title || "Untitled notebook";
+
+      log.success(`✅ [TOOL] create_notebook completed: ${notebookId}`);
       return {
         success: true,
         data: {
-          notebook_id: notebook.id,
-          title: notebook.title,
-          url: apiClient.getNotebookURL(notebook.id),
+          notebook_id: notebookId,
+          title: notebookTitle,
+          url: newUrl,
         },
       };
     } catch (error) {
@@ -1116,7 +1146,10 @@ export class ToolHandlers {
     log.info(`🔧 [TOOL] list_all_notebooks called`);
 
     try {
-      const session = await this.sessionManager.getOrCreateSession();
+      const session = await this.sessionManager.getOrCreateSession(
+        undefined,
+        "https://notebooklm.google.com/"
+      );
       const page = session.getPage();
 
       if (!page) {
