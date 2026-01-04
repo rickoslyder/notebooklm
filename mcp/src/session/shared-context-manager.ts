@@ -152,9 +152,17 @@ export class SharedContextManager {
 
     // Build launch options for persistent context
     // NOTE: userDataDir is passed as first parameter, NOT in options!
-    const launchOptions = {
+    //
+    // Browser selection priority:
+    // 1. CHROMIUM_EXECUTABLE_PATH env var (explicit path)
+    // 2. Patchright's bundled Chromium (no channel specified)
+    //
+    // NOTE: We removed `channel: "chrome"` because it requires system Chrome
+    // at /opt/google/chrome/chrome which may not be installed. Using bundled
+    // Chromium from Patchright/Playwright is more reliable.
+    const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH;
+    const launchOptions: any = {
       headless: shouldBeHeadless,
-      channel: "chrome" as const,
       viewport: CONFIG.viewport,
       locale: "en-US",
       timezoneId: "Europe/Berlin",
@@ -165,6 +173,8 @@ export class SharedContextManager {
       // - No need for addCookies() workarounds
       // - Chrome loads everything automatically
       ...(statePath && { storageState: statePath }),
+      // Use explicit executablePath if provided via env var
+      ...(executablePath && { executablePath }),
       args: [
         "--disable-blink-features=AutomationControlled",
         "--disable-dev-shm-usage",
@@ -172,6 +182,12 @@ export class SharedContextManager {
         "--no-default-browser-check",
       ],
     };
+
+    if (executablePath) {
+      log.info(`  🌐 Using custom Chromium: ${executablePath}`);
+    } else {
+      log.info(`  🌐 Using bundled Chromium (patchright)`);
+    }
 
     // 🔥 CRITICAL: launchPersistentContext creates/loads Chrome profile
     // Strategy handling for concurrent instances
