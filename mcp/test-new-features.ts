@@ -33,9 +33,11 @@
 import { chromium, type BrowserContext, type Page } from 'patchright';
 import { execSync } from 'child_process';
 import { existsSync, rmSync, writeFileSync } from 'fs';
+import os from 'os';
+import path from 'path';
 
 // Configuration
-const CHROME_PROFILE = process.env.CHROME_PROFILE || '/home/agent/.local/share/notebooklm-mcp/chrome_profile';
+const CHROME_PROFILE = process.env.CHROME_PROFILE || path.join(os.homedir(), '.local', 'share', 'notebooklm-mcp', 'chrome_profile');
 const TEST_PROFILE = '/tmp/notebooklm-test-profile';
 const HEADLESS = process.env.HEADLESS === 'true';
 const TEST_AUDIO = process.env.TEST_AUDIO === 'true'; // Audio generation takes 2-5 mins

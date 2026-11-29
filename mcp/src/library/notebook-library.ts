@@ -1,15 +1,15 @@
 /**
  * NotebookLM Library Manager
  *
- * Manages a persistent library of NotebookLM notebooks.
- * Allows Claude to autonomously add, remove, and switch between
- * multiple notebooks based on the task at hand.
+ * Manages a persistent library of NotebookLM notebooks using atomic writes,
+ * schema validation, and corrupt-JSON recovery via primitives/fs-safe.ts.
  */
 
-import fs from "fs";
-import path from "path";
+import path from "node:path";
 import { CONFIG } from "../config.js";
 import { log } from "../utils/logger.js";
+import { atomicWriteFileSync, readJsonSafeSync } from "../primitives/fs-safe.js";
+import { validateUrlForProfile } from "../core/security-policy.js";
 import type {
   NotebookEntry,
   Library,
@@ -18,12 +18,62 @@ import type {
   LibraryStats,
 } from "./types.js";
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isValidNotebookEntry(raw: unknown): raw is NotebookEntry {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    typeof obj.id === "string" &&
+    obj.id.length > 0 &&
+    typeof obj.url === "string" &&
+    typeof obj.name === "string" &&
+    typeof obj.description === "string" &&
+    isStringArray(obj.topics) &&
+    isStringArray(obj.content_types) &&
+    isStringArray(obj.use_cases) &&
+    typeof obj.added_at === "string" &&
+    typeof obj.last_used === "string" &&
+    typeof obj.use_count === "number" &&
+    Number.isFinite(obj.use_count) &&
+    (obj.tags === undefined || isStringArray(obj.tags))
+  );
+}
+
+function validateLibrarySchema(raw: unknown): Library | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.notebooks)) return null;
+  const validNotebooks = obj.notebooks.filter(isValidNotebookEntry);
+  if (validNotebooks.length !== obj.notebooks.length) return null;
+
+  const activeId =
+    typeof obj.active_notebook_id === "string" &&
+    validNotebooks.some((nb) => nb.id === obj.active_notebook_id)
+      ? obj.active_notebook_id
+      : validNotebooks.length > 0
+        ? validNotebooks[0].id
+        : null;
+
+  return {
+    notebooks: validNotebooks,
+    active_notebook_id: activeId,
+    last_modified:
+      typeof obj.last_modified === "string"
+        ? obj.last_modified
+        : new Date().toISOString(),
+    version: typeof obj.version === "string" ? obj.version : "1.0.0",
+  };
+}
+
 export class NotebookLibrary {
   private libraryPath: string;
   private library: Library;
 
-  constructor() {
-    this.libraryPath = path.join(CONFIG.dataDir, "library.json");
+  constructor(libraryPath?: string) {
+    this.libraryPath = libraryPath ?? path.join(CONFIG.dataDir, "library.json");
     this.library = this.loadLibrary();
 
     log.info("📚 NotebookLibrary initialized");
@@ -34,57 +84,61 @@ export class NotebookLibrary {
     }
   }
 
-  /**
-   * Load library from disk, or create default if not exists
-   */
   private loadLibrary(): Library {
-    try {
-      if (fs.existsSync(this.libraryPath)) {
-        const data = fs.readFileSync(this.libraryPath, "utf-8");
-        const library = JSON.parse(data) as Library;
-        log.success(`  ✅ Loaded library with ${library.notebooks.length} notebooks`);
-        return library;
-      }
-    } catch (error) {
-      log.warning(`  ⚠️  Failed to load library: ${error}`);
+    const readResult = readJsonSafeSync<Library>(
+      this.libraryPath,
+      validateLibrarySchema,
+      () => this.createDefaultLibrary(),
+      { quarantineCorrupt: true }
+    );
+
+    if (readResult.ok) {
+      log.success(
+        `  ✅ Loaded library with ${readResult.value.notebooks.length} notebooks`
+      );
+      return readResult.value;
     }
 
-    // Create default library with current CONFIG as first entry
-    log.info("  🆕 Creating new library...");
-    const defaultLibrary = this.createDefaultLibrary();
-    this.saveLibrary(defaultLibrary);
-    return defaultLibrary;
+    if (readResult.recovered) {
+      log.warning(
+        `  ⚠️  Corrupt library.json quarantined to ${readResult.quarantinedPath ?? "(none)"}; rebuilding defaults`
+      );
+    } else {
+      log.info("  🆕 Creating new library...");
+    }
+
+    this.saveLibrary(readResult.value);
+    return readResult.value;
   }
 
-  /**
-   * Create default library from current CONFIG
-   */
   private createDefaultLibrary(): Library {
     const hasConfig =
-      CONFIG.notebookUrl &&
-      CONFIG.notebookDescription &&
-      CONFIG.notebookDescription !== "General knowledge base - configure NOTEBOOK_DESCRIPTION to help Claude understand what's in this notebook";
+      Boolean(CONFIG.notebookUrl) &&
+      Boolean(CONFIG.notebookDescription) &&
+      CONFIG.notebookDescription !==
+        "General knowledge base - configure NOTEBOOK_DESCRIPTION to help Claude understand what's in this notebook";
 
     const notebooks: NotebookEntry[] = [];
 
     if (hasConfig) {
-      // Create first entry from CONFIG
-      const id = this.generateId(CONFIG.notebookDescription);
-      notebooks.push({
-        id,
-        url: CONFIG.notebookUrl,
-        name: CONFIG.notebookDescription.substring(0, 50), // First 50 chars as name
-        description: CONFIG.notebookDescription,
-        topics: CONFIG.notebookTopics,
-        content_types: CONFIG.notebookContentTypes,
-        use_cases: CONFIG.notebookUseCases,
-        added_at: new Date().toISOString(),
-        last_used: new Date().toISOString(),
-        use_count: 0,
-        tags: [],
-      });
-
-      log.success(`  ✅ Created default notebook: ${id}`);
+      const urlCheck = validateUrlForProfile(CONFIG.notebookUrl, "notebooklm");
+      if (urlCheck.ok && urlCheck.normalizedUrl) {
+        const id = this.generateId(CONFIG.notebookDescription, notebooks);
+        notebooks.push({
+          id,
+          url: urlCheck.normalizedUrl,
+          name: CONFIG.notebookDescription.substring(0, 50),
+          description: CONFIG.notebookDescription,
+          topics: [...CONFIG.notebookTopics],
+          content_types: [...CONFIG.notebookContentTypes],
+          use_cases: [...CONFIG.notebookUseCases],
+          added_at: new Date().toISOString(),
+          last_used: new Date().toISOString(),
+          use_count: 0,
+          tags: [],
+        });
+        log.success(`  ✅ Created default notebook: ${id}`);
+      }
     }
 
     return {
@@ -95,36 +149,34 @@ export class NotebookLibrary {
     };
   }
 
-  /**
-   * Save library to disk
-   */
   private saveLibrary(library: Library): void {
     try {
-      library.last_modified = new Date().toISOString();
-      const data = JSON.stringify(library, null, 2);
-      fs.writeFileSync(this.libraryPath, data, "utf-8");
-      this.library = library;
-      log.success(`  💾 Library saved (${library.notebooks.length} notebooks)`);
+      const nextLibrary: Library = {
+        ...library,
+        last_modified: new Date().toISOString(),
+      };
+      const data = JSON.stringify(nextLibrary, null, 2);
+      atomicWriteFileSync(this.libraryPath, data, { secret: false });
+      this.library = nextLibrary;
+      log.success(`  💾 Library saved (${nextLibrary.notebooks.length} notebooks)`);
     } catch (error) {
       log.error(`  ❌ Failed to save library: ${error}`);
       throw error;
     }
   }
 
-  /**
-   * Generate a unique ID from a string (slug format)
-   */
-  private generateId(name: string): string {
-    const base = name
+  private generateId(name: string, existing: readonly NotebookEntry[] = this.library.notebooks): string {
+    const slug = name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
       .substring(0, 30);
 
-    // Ensure uniqueness
+    const base = slug.length > 0 ? slug : "notebook";
+
     let id = base;
     let counter = 1;
-    while (this.library.notebooks.some((n) => n.id === id)) {
+    while (existing.some((n) => n.id === id)) {
       id = `${base}-${counter}`;
       counter++;
     }
@@ -132,41 +184,44 @@ export class NotebookLibrary {
     return id;
   }
 
-  /**
-   * Add a new notebook to the library
-   */
   addNotebook(input: AddNotebookInput): NotebookEntry {
     log.info(`📝 Adding notebook: ${input.name}`);
 
-    // Generate ID
+    const urlCheck = validateUrlForProfile(input.url, "notebooklm");
+    if (!urlCheck.ok || !urlCheck.normalizedUrl) {
+      throw new Error(urlCheck.error || "Invalid NotebookLM URL");
+    }
+
     const id = this.generateId(input.name);
 
-    // Create entry
     const notebook: NotebookEntry = {
       id,
-      url: input.url,
+      url: urlCheck.normalizedUrl,
       name: input.name,
       description: input.description,
-      topics: input.topics,
-      content_types: input.content_types || ["documentation", "examples"],
-      use_cases: input.use_cases || [
-        `Learning about ${input.name}`,
-        `Implementing features with ${input.name}`,
-      ],
+      topics: [...input.topics],
+      content_types: input.content_types
+        ? [...input.content_types]
+        : ["documentation", "examples"],
+      use_cases: input.use_cases
+        ? [...input.use_cases]
+        : [
+            `Learning about ${input.name}`,
+            `Implementing features with ${input.name}`,
+          ],
       added_at: new Date().toISOString(),
       last_used: new Date().toISOString(),
       use_count: 0,
-      tags: input.tags || [],
+      tags: input.tags ? [...input.tags] : [],
     };
 
-    // Add to library
-    const updated = { ...this.library };
-    updated.notebooks.push(notebook);
-
-    // Set as active if it's the first notebook
-    if (updated.notebooks.length === 1) {
-      updated.active_notebook_id = id;
-    }
+    const nextNotebooks = [...this.library.notebooks, notebook];
+    const updated: Library = {
+      ...this.library,
+      notebooks: nextNotebooks,
+      active_notebook_id:
+        nextNotebooks.length === 1 ? id : this.library.active_notebook_id,
+    };
 
     this.saveLibrary(updated);
     log.success(`✅ Notebook added: ${id}`);
@@ -174,23 +229,15 @@ export class NotebookLibrary {
     return notebook;
   }
 
-  /**
-   * List all notebooks in library
-   */
   listNotebooks(): NotebookEntry[] {
-    return this.library.notebooks;
+    return this.library.notebooks.map((n) => ({ ...n }));
   }
 
-  /**
-   * Get a specific notebook by ID
-   */
   getNotebook(id: string): NotebookEntry | null {
-    return this.library.notebooks.find((n) => n.id === id) || null;
+    const found = this.library.notebooks.find((n) => n.id === id);
+    return found ? { ...found } : null;
   }
 
-  /**
-   * Get the currently active notebook
-   */
   getActiveNotebook(): NotebookEntry | null {
     if (!this.library.active_notebook_id) {
       return null;
@@ -198,146 +245,151 @@ export class NotebookLibrary {
     return this.getNotebook(this.library.active_notebook_id);
   }
 
-  /**
-   * Select a notebook as active
-   */
   selectNotebook(id: string): NotebookEntry {
-    const notebook = this.getNotebook(id);
-    if (!notebook) {
+    const notebookIndex = this.library.notebooks.findIndex((n) => n.id === id);
+    if (notebookIndex === -1) {
       throw new Error(`Notebook not found: ${id}`);
     }
 
     log.info(`🎯 Selecting notebook: ${id}`);
 
-    const updated = { ...this.library };
-    updated.active_notebook_id = id;
-
-    // Update last_used
-    const notebookIndex = updated.notebooks.findIndex((n) => n.id === id);
-    updated.notebooks[notebookIndex] = {
-      ...notebook,
+    const nextNotebooks = [...this.library.notebooks];
+    const updatedEntry: NotebookEntry = {
+      ...nextNotebooks[notebookIndex],
       last_used: new Date().toISOString(),
     };
+    nextNotebooks[notebookIndex] = updatedEntry;
 
-    this.saveLibrary(updated);
+    this.saveLibrary({
+      ...this.library,
+      active_notebook_id: id,
+      notebooks: nextNotebooks,
+    });
     log.success(`✅ Active notebook: ${id}`);
 
-    return updated.notebooks[notebookIndex];
+    return updatedEntry;
   }
 
-  /**
-   * Update notebook metadata
-   */
   updateNotebook(input: UpdateNotebookInput): NotebookEntry {
-    const notebook = this.getNotebook(input.id);
-    if (!notebook) {
+    const index = this.library.notebooks.findIndex((n) => n.id === input.id);
+    if (index === -1) {
       throw new Error(`Notebook not found: ${input.id}`);
+    }
+
+    let validatedUrl: string | undefined;
+    if (input.url !== undefined) {
+      const urlCheck = validateUrlForProfile(input.url, "notebooklm");
+      if (!urlCheck.ok || !urlCheck.normalizedUrl) {
+        throw new Error(urlCheck.error || "Invalid NotebookLM URL");
+      }
+      validatedUrl = urlCheck.normalizedUrl;
     }
 
     log.info(`📝 Updating notebook: ${input.id}`);
 
-    const updated = { ...this.library };
-    const index = updated.notebooks.findIndex((n) => n.id === input.id);
-
-    updated.notebooks[index] = {
-      ...notebook,
-      ...(input.name && { name: input.name }),
-      ...(input.description && { description: input.description }),
-      ...(input.topics && { topics: input.topics }),
-      ...(input.content_types && { content_types: input.content_types }),
-      ...(input.use_cases && { use_cases: input.use_cases }),
-      ...(input.tags && { tags: input.tags }),
-      ...(input.url && { url: input.url }),
+    const nextNotebooks = [...this.library.notebooks];
+    const current = nextNotebooks[index];
+    const updatedEntry: NotebookEntry = {
+      ...current,
+      ...(input.name !== undefined && { name: input.name }),
+      ...(input.description !== undefined && { description: input.description }),
+      ...(input.topics !== undefined && { topics: [...input.topics] }),
+      ...(input.content_types !== undefined && {
+        content_types: [...input.content_types],
+      }),
+      ...(input.use_cases !== undefined && { use_cases: [...input.use_cases] }),
+      ...(input.tags !== undefined && { tags: [...input.tags] }),
+      ...(validatedUrl !== undefined && { url: validatedUrl }),
     };
+    nextNotebooks[index] = updatedEntry;
 
-    this.saveLibrary(updated);
+    this.saveLibrary({
+      ...this.library,
+      notebooks: nextNotebooks,
+    });
     log.success(`✅ Notebook updated: ${input.id}`);
 
-    return updated.notebooks[index];
+    return updatedEntry;
   }
 
-  /**
-   * Remove notebook from library
-   */
   removeNotebook(id: string): boolean {
-    const notebook = this.getNotebook(id);
-    if (!notebook) {
+    if (!this.library.notebooks.some((n) => n.id === id)) {
       return false;
     }
 
     log.info(`🗑️  Removing notebook: ${id}`);
 
-    const updated = { ...this.library };
-    updated.notebooks = updated.notebooks.filter((n) => n.id !== id);
+    const nextNotebooks = this.library.notebooks.filter((n) => n.id !== id);
+    const nextActive =
+      this.library.active_notebook_id === id
+        ? nextNotebooks.length > 0
+          ? nextNotebooks[0].id
+          : null
+        : this.library.active_notebook_id;
 
-    // If we removed the active notebook, select another one
-    if (updated.active_notebook_id === id) {
-      updated.active_notebook_id =
-        updated.notebooks.length > 0 ? updated.notebooks[0].id : null;
-    }
-
-    this.saveLibrary(updated);
+    this.saveLibrary({
+      ...this.library,
+      notebooks: nextNotebooks,
+      active_notebook_id: nextActive,
+    });
     log.success(`✅ Notebook removed: ${id}`);
 
     return true;
   }
 
-  /**
-   * Increment use count for a notebook
-   */
   incrementUseCount(id: string): NotebookEntry | null {
     const notebookIndex = this.library.notebooks.findIndex((n) => n.id === id);
     if (notebookIndex === -1) {
       return null;
     }
 
-    const notebook = this.library.notebooks[notebookIndex];
-    const updated = { ...this.library };
+    const nextNotebooks = [...this.library.notebooks];
+    const notebook = nextNotebooks[notebookIndex];
     const updatedNotebook: NotebookEntry = {
       ...notebook,
       use_count: notebook.use_count + 1,
       last_used: new Date().toISOString(),
     };
+    nextNotebooks[notebookIndex] = updatedNotebook;
 
-    updated.notebooks[notebookIndex] = updatedNotebook;
-    this.saveLibrary(updated);
+    this.saveLibrary({
+      ...this.library,
+      notebooks: nextNotebooks,
+    });
 
     return updatedNotebook;
   }
 
-  /**
-   * Get library statistics
-   */
   getStats(): LibraryStats {
     const totalQueries = this.library.notebooks.reduce(
       (sum, n) => sum + n.use_count,
       0
     );
 
-    const mostUsed = this.library.notebooks.reduce((max, n) =>
-      n.use_count > (max?.use_count || 0) ? n : max
-    , null as NotebookEntry | null);
+    const mostUsed = this.library.notebooks.reduce(
+      (max, n) => (n.use_count > (max?.use_count ?? 0) ? n : max),
+      null as NotebookEntry | null
+    );
 
     return {
       total_notebooks: this.library.notebooks.length,
       active_notebook: this.library.active_notebook_id,
-      most_used_notebook: mostUsed?.id || null,
+      most_used_notebook: mostUsed?.id ?? null,
       total_queries: totalQueries,
       last_modified: this.library.last_modified,
     };
   }
 
-  /**
-   * Search notebooks by query (searches name, description, topics)
-   */
   searchNotebooks(query: string): NotebookEntry[] {
     const lowerQuery = query.toLowerCase();
-    return this.library.notebooks.filter(
-      (n) =>
-        n.name.toLowerCase().includes(lowerQuery) ||
-        n.description.toLowerCase().includes(lowerQuery) ||
-        n.topics.some((t) => t.toLowerCase().includes(lowerQuery)) ||
-        n.tags?.some((t) => t.toLowerCase().includes(lowerQuery))
-    );
+    return this.library.notebooks
+      .filter(
+        (n) =>
+          n.name.toLowerCase().includes(lowerQuery) ||
+          n.description.toLowerCase().includes(lowerQuery) ||
+          n.topics.some((t) => t.toLowerCase().includes(lowerQuery)) ||
+          Boolean(n.tags?.some((t) => t.toLowerCase().includes(lowerQuery)))
+      )
+      .map((n) => ({ ...n }));
   }
 }

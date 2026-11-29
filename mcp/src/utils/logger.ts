@@ -1,7 +1,8 @@
 /**
- * Console logging utilities with colors and formatting
- * Similar to Python's rich.console
+ * Console logging utilities with colors, formatting, and automatic secret redaction.
  */
+
+import { redactSecrets } from "../primitives/redact.js";
 
 type LogLevel = "info" | "success" | "warning" | "error" | "debug" | "dim";
 
@@ -21,9 +22,6 @@ const STYLES: Record<LogLevel, LogStyle> = {
 
 const RESET = "\x1b[0m";
 
-/**
- * Logger class for consistent console output
- */
 export class Logger {
   private enabled: boolean;
 
@@ -31,78 +29,49 @@ export class Logger {
     this.enabled = enabled;
   }
 
-  /**
-   * Log a message with a specific style
-   */
   log(message: string, level: LogLevel = "info"): void {
     if (!this.enabled) return;
 
     const style = STYLES[level];
     const timestamp = new Date().toISOString().split("T")[1].slice(0, 8);
-    const formattedMessage = `${style.color}${style.prefix}  [${timestamp}] ${message}${RESET}`;
+    const safeMessage = redactSecrets(message);
+    const formattedMessage = `${style.color}${style.prefix}  [${timestamp}] ${safeMessage}${RESET}`;
 
     // Use stderr for logs to keep stdout clean for MCP JSON-RPC
     console.error(formattedMessage);
   }
 
-  /**
-   * Log info message
-   */
   info(message: string): void {
     this.log(message, "info");
   }
 
-  /**
-   * Log success message
-   */
   success(message: string): void {
     this.log(message, "success");
   }
 
-  /**
-   * Log warning message
-   */
   warning(message: string): void {
     this.log(message, "warning");
   }
 
-  /**
-   * Log error message
-   */
   error(message: string): void {
     this.log(message, "error");
   }
 
-  /**
-   * Log debug message
-   */
   debug(message: string): void {
     this.log(message, "debug");
   }
 
-  /**
-   * Log dim message (for less important info)
-   */
   dim(message: string): void {
     this.log(message, "dim");
   }
 
-  /**
-   * Enable or disable logging
-   */
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
   }
 }
 
-/**
- * Global logger instance
- */
 export const logger = new Logger();
 
-/**
- * Convenience functions for quick logging
- */
 export const log = {
   info: (msg: string) => logger.info(msg),
   success: (msg: string) => logger.success(msg),

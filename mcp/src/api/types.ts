@@ -5,9 +5,9 @@
  */
 
 export interface SessionParams {
-  at: string;  // Authentication token
-  sid: string; // Session ID
-  bl: string;  // Build label
+  at: string;
+  sid: string;
+  bl: string;
   hasWizData?: boolean;
   url?: string;
 }
@@ -16,20 +16,20 @@ export interface Notebook {
   id: string;
   title: string;
   emoji?: string;
-  raw?: any;
+  raw?: unknown;
 }
 
 export interface Source {
-  type: 'URL' | 'TEXT' | 'YOUTUBE';
-  url?: string;       // For URL and YOUTUBE types
-  title?: string;     // For TEXT type
-  content?: string;   // For TEXT type
+  type: "URL" | "TEXT" | "YOUTUBE";
+  url?: string;
+  title?: string;
+  content?: string;
 }
 
 export interface AddSourceResult {
   id: string;
   title: string;
-  status: 'added' | 'error';
+  status: "added" | "error";
 }
 
 export interface BulkSourceResult {
@@ -41,8 +41,8 @@ export interface BulkSourceResult {
 export interface NotebookSource {
   id: string;
   name: string;
-  type: 'URL' | 'TEXT' | 'YOUTUBE';
-  raw?: any;
+  type: "URL" | "TEXT" | "YOUTUBE";
+  raw?: unknown;
 }
 
 export interface YouTubeVideo {
@@ -61,7 +61,7 @@ export interface BulkImportItem {
   id: string;
   title: string;
   url: string;
-  type?: 'URL' | 'YOUTUBE';
+  type?: "URL" | "YOUTUBE";
   description?: string;
   favicon?: string;
   selected?: boolean;

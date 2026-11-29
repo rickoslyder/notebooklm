@@ -1,30 +1,29 @@
 /**
  * Cleanup Manager for NotebookLM MCP Server
  *
- * ULTRATHINK EDITION - Complete cleanup across all platforms!
- *
- * Handles safe removal of:
- * - Legacy data from notebooklm-mcp-nodejs
- * - Current installation data
- * - Browser profiles and session data
- * - NPM/NPX cache
- * - Claude CLI MCP logs
- * - Claude Projects cache
- * - Temporary backups
- * - Editor logs (Cursor, VSCode)
- * - Trash files (optional)
- *
- * Platform support: Linux, Windows, macOS
+ * Enforces canonical CleanupModePolicy from core/security-policy.ts,
+ * symlink-safe lstat/realpath path confinement from primitives/fs-safe.ts,
+ * and strict separation between legacy (-nodejs) and current installation paths
+ * so preserveLibrary=true is never violated.
  */
 
-import fs from "fs/promises";
-import path from "path";
+import path from "node:path";
 import { globby } from "globby";
 import envPaths from "env-paths";
-import os from "os";
+import os from "node:os";
 import { log } from "./logger.js";
+import {
+  isCleanupCategoryAllowed,
+  type CleanupModePolicy,
+} from "../core/security-policy.js";
+import {
+  assertPathConfined,
+  pathExistsNoFollow,
+  safeDirectorySize,
+  safeRemoveConfined,
+} from "../primitives/fs-safe.js";
 
-export type CleanupMode = "legacy" | "all" | "deep";
+export type CleanupMode = CleanupModePolicy;
 
 export interface CleanupResult {
   success: boolean;
@@ -43,7 +42,7 @@ export interface CleanupCategory {
   optional: boolean;
 }
 
-interface Paths {
+export interface CleanupPaths {
   data: string;
   config: string;
   cache: string;
@@ -51,324 +50,477 @@ interface Paths {
   temp: string;
 }
 
+export interface CleanupManagerOptions {
+  readonly legacyPaths?: CleanupPaths;
+  readonly currentPaths?: CleanupPaths;
+  readonly homeDir?: string;
+  readonly tempDir?: string;
+}
+
+interface ConfinedTarget {
+  readonly targetPath: string;
+  readonly rootDir: string;
+  readonly allowEqual: boolean;
+}
+
 export class CleanupManager {
-  private legacyPaths: Paths;
-  private currentPaths: Paths;
+  private legacyPaths: CleanupPaths;
+  private currentPaths: CleanupPaths;
   private homeDir: string;
   private tempDir: string;
 
-  constructor() {
-    // envPaths() does NOT create directories - it just returns path strings
-    // IMPORTANT: envPaths() has a default suffix 'nodejs', so we must explicitly disable it!
-
-    // Legacy paths with -nodejs suffix (using default suffix behavior)
-    this.legacyPaths = envPaths("notebooklm-mcp");  // This becomes notebooklm-mcp-nodejs by default
-    // Current paths without suffix (disable the default suffix with empty string)
-    this.currentPaths = envPaths("notebooklm-mcp", {suffix: ""});
-    // Platform-agnostic paths
-    this.homeDir = os.homedir();
-    this.tempDir = os.tmpdir();
+  constructor(options: CleanupManagerOptions = {}) {
+    this.legacyPaths = options.legacyPaths ?? envPaths("notebooklm-mcp");
+    this.currentPaths =
+      options.currentPaths ?? envPaths("notebooklm-mcp", { suffix: "" });
+    this.homeDir = options.homeDir ?? os.homedir();
+    this.tempDir = options.tempDir ?? os.tmpdir();
   }
 
-  // ============================================================================
-  // Platform-Specific Path Resolution
-  // ============================================================================
-
-  /**
-   * Get NPM cache directory (platform-specific)
-   */
   private getNpmCachePath(): string {
     return path.join(this.homeDir, ".npm");
   }
 
-  /**
-   * Get Claude CLI cache directory (platform-specific)
-   */
   private getClaudeCliCachePath(): string {
     const platform = process.platform;
-
     if (platform === "win32") {
-      const localAppData = process.env.LOCALAPPDATA || path.join(this.homeDir, "AppData", "Local");
+      const localAppData =
+        process.env.LOCALAPPDATA || path.join(this.homeDir, "AppData", "Local");
       return path.join(localAppData, "claude-cli-nodejs");
-    } else if (platform === "darwin") {
-      return path.join(this.homeDir, "Library", "Caches", "claude-cli-nodejs");
-    } else {
-      // Linux and others
-      return path.join(this.homeDir, ".cache", "claude-cli-nodejs");
     }
+    if (platform === "darwin") {
+      return path.join(this.homeDir, "Library", "Caches", "claude-cli-nodejs");
+    }
+    return path.join(this.homeDir, ".cache", "claude-cli-nodejs");
   }
 
-  /**
-   * Get Claude projects directory (platform-specific)
-   */
   private getClaudeProjectsPath(): string {
     const platform = process.platform;
-
     if (platform === "win32") {
-      const appData = process.env.APPDATA || path.join(this.homeDir, "AppData", "Roaming");
+      const appData =
+        process.env.APPDATA || path.join(this.homeDir, "AppData", "Roaming");
       return path.join(appData, ".claude", "projects");
-    } else if (platform === "darwin") {
-      return path.join(this.homeDir, "Library", "Application Support", "claude", "projects");
-    } else {
-      // Linux and others
-      return path.join(this.homeDir, ".claude", "projects");
     }
+    if (platform === "darwin") {
+      return path.join(
+        this.homeDir,
+        "Library",
+        "Application Support",
+        "claude",
+        "projects"
+      );
+    }
+    return path.join(this.homeDir, ".claude", "projects");
   }
 
-  /**
-   * Get editor config paths (Cursor, VSCode)
-   */
   private getEditorConfigPaths(): string[] {
     const platform = process.platform;
-    const paths: string[] = [];
-
     if (platform === "win32") {
-      const appData = process.env.APPDATA || path.join(this.homeDir, "AppData", "Roaming");
-      paths.push(
+      const appData =
+        process.env.APPDATA || path.join(this.homeDir, "AppData", "Roaming");
+      return [
         path.join(appData, "Cursor", "logs"),
-        path.join(appData, "Code", "logs")
-      );
-    } else if (platform === "darwin") {
-      paths.push(
-        path.join(this.homeDir, "Library", "Application Support", "Cursor", "logs"),
-        path.join(this.homeDir, "Library", "Application Support", "Code", "logs")
-      );
-    } else {
-      // Linux
-      paths.push(
-        path.join(this.homeDir, ".config", "Cursor", "logs"),
-        path.join(this.homeDir, ".config", "Code", "logs")
-      );
+        path.join(appData, "Code", "logs"),
+      ];
     }
-
-    return paths;
+    if (platform === "darwin") {
+      return [
+        path.join(this.homeDir, "Library", "Application Support", "Cursor", "logs"),
+        path.join(this.homeDir, "Library", "Application Support", "Code", "logs"),
+      ];
+    }
+    return [
+      path.join(this.homeDir, ".config", "Cursor", "logs"),
+      path.join(this.homeDir, ".config", "Code", "logs"),
+    ];
   }
 
-  /**
-   * Get trash directory (platform-specific)
-   */
   private getTrashPath(): string | null {
     const platform = process.platform;
-
     if (platform === "darwin") {
       return path.join(this.homeDir, ".Trash");
-    } else if (platform === "linux") {
-      return path.join(this.homeDir, ".local", "share", "Trash");
-    } else {
-      // Windows Recycle Bin is complex, skip for now
-      return null;
     }
+    if (platform === "linux") {
+      return path.join(this.homeDir, ".local", "share", "Trash");
+    }
+    return null;
   }
 
   /**
-   * Get manual legacy config paths that might not be caught by envPaths
-   * This ensures we catch ALL legacy installations including old config.json files
+   * Manual legacy paths ONLY for legacy `-nodejs` installations (never touches
+   * active current `notebooklm-mcp` paths so preserveLibrary is strictly honored).
    */
   private getManualLegacyPaths(): string[] {
-    const paths: string[] = [];
     const platform = process.platform;
-
     if (platform === "linux") {
-      // Linux-specific paths
-      paths.push(
-        path.join(this.homeDir, ".config", "notebooklm-mcp"),
+      return [
         path.join(this.homeDir, ".config", "notebooklm-mcp-nodejs"),
-        path.join(this.homeDir, ".local", "share", "notebooklm-mcp"),
         path.join(this.homeDir, ".local", "share", "notebooklm-mcp-nodejs"),
-        path.join(this.homeDir, ".cache", "notebooklm-mcp"),
         path.join(this.homeDir, ".cache", "notebooklm-mcp-nodejs"),
-        path.join(this.homeDir, ".local", "state", "notebooklm-mcp"),
-        path.join(this.homeDir, ".local", "state", "notebooklm-mcp-nodejs")
-      );
-    } else if (platform === "darwin") {
-      // macOS-specific paths
-      paths.push(
-        path.join(this.homeDir, "Library", "Application Support", "notebooklm-mcp"),
-        path.join(this.homeDir, "Library", "Application Support", "notebooklm-mcp-nodejs"),
-        path.join(this.homeDir, "Library", "Preferences", "notebooklm-mcp"),
-        path.join(this.homeDir, "Library", "Preferences", "notebooklm-mcp-nodejs"),
-        path.join(this.homeDir, "Library", "Caches", "notebooklm-mcp"),
-        path.join(this.homeDir, "Library", "Caches", "notebooklm-mcp-nodejs"),
-        path.join(this.homeDir, "Library", "Logs", "notebooklm-mcp"),
-        path.join(this.homeDir, "Library", "Logs", "notebooklm-mcp-nodejs")
-      );
-    } else if (platform === "win32") {
-      // Windows-specific paths
-      const localAppData = process.env.LOCALAPPDATA || path.join(this.homeDir, "AppData", "Local");
-      const appData = process.env.APPDATA || path.join(this.homeDir, "AppData", "Roaming");
-      paths.push(
-        path.join(localAppData, "notebooklm-mcp"),
-        path.join(localAppData, "notebooklm-mcp-nodejs"),
-        path.join(appData, "notebooklm-mcp"),
-        path.join(appData, "notebooklm-mcp-nodejs")
-      );
+        path.join(this.homeDir, ".local", "state", "notebooklm-mcp-nodejs"),
+      ];
     }
-
-    return paths;
+    if (platform === "darwin") {
+      return [
+        path.join(this.homeDir, "Library", "Application Support", "notebooklm-mcp-nodejs"),
+        path.join(this.homeDir, "Library", "Preferences", "notebooklm-mcp-nodejs"),
+        path.join(this.homeDir, "Library", "Caches", "notebooklm-mcp-nodejs"),
+        path.join(this.homeDir, "Library", "Logs", "notebooklm-mcp-nodejs"),
+      ];
+    }
+    if (platform === "win32") {
+      const localAppData =
+        process.env.LOCALAPPDATA || path.join(this.homeDir, "AppData", "Local");
+      const appData =
+        process.env.APPDATA || path.join(this.homeDir, "AppData", "Roaming");
+      return [
+        path.join(localAppData, "notebooklm-mcp-nodejs"),
+        path.join(appData, "notebooklm-mcp-nodejs"),
+      ];
+    }
+    return [];
   }
 
-  // ============================================================================
-  // Search Methods for Different File Types
-  // ============================================================================
-
-  /**
-   * Find NPM/NPX cache files
-   */
-  private async findNpmCache(): Promise<string[]> {
-    const found: string[] = [];
-
-    try {
-      const npmCachePath = this.getNpmCachePath();
-      const npxPath = path.join(npmCachePath, "_npx");
-
-      if (!(await this.pathExists(npxPath))) {
-        return found;
+  private async filterConfinedMatches(
+    candidates: readonly string[],
+    rootDir: string,
+    allowEqual: boolean
+  ): Promise<ConfinedTarget[]> {
+    const safeTargets: ConfinedTarget[] = [];
+    for (const candidate of candidates) {
+      try {
+        const confined = await assertPathConfined(candidate, rootDir, {
+          allowEqual,
+          allowNonExistent: false,
+        });
+        safeTargets.push({ targetPath: confined, rootDir, allowEqual });
+      } catch {
+        // Reject symlinks and out-of-root paths silently during discovery
       }
+    }
+    return safeTargets;
+  }
 
-      // Search for notebooklm-mcp in npx cache
+  private async findNpmCache(): Promise<ConfinedTarget[]> {
+    try {
+      const npxPath = path.join(this.getNpmCachePath(), "_npx");
+      if (!(await pathExistsNoFollow(npxPath))) {
+        return [];
+      }
       const pattern = path.join(npxPath, "*/node_modules/notebooklm-mcp");
-      const matches = await globby(pattern, { onlyDirectories: true, absolute: true });
-      found.push(...matches);
+      const matches = await globby(pattern, {
+        onlyDirectories: true,
+        absolute: true,
+        followSymbolicLinks: false,
+      });
+      return this.filterConfinedMatches(matches, npxPath, false);
     } catch (error) {
       log.warning(`⚠️  Error searching NPM cache: ${error}`);
+      return [];
     }
-
-    return found;
   }
 
-  /**
-   * Find Claude CLI MCP logs
-   */
-  private async findClaudeCliLogs(): Promise<string[]> {
-    const found: string[] = [];
-
+  private async findClaudeCliLogs(): Promise<ConfinedTarget[]> {
     try {
       const claudeCliPath = this.getClaudeCliCachePath();
-
-      if (!(await this.pathExists(claudeCliPath))) {
-        return found;
+      if (!(await pathExistsNoFollow(claudeCliPath))) {
+        return [];
       }
-
-      // Search for notebooklm MCP logs
       const patterns = [
         path.join(claudeCliPath, "*/mcp-logs-notebooklm"),
         path.join(claudeCliPath, "*notebooklm-mcp*"),
       ];
-
+      const found: string[] = [];
       for (const pattern of patterns) {
-        const matches = await globby(pattern, { onlyDirectories: true, absolute: true });
+        const matches = await globby(pattern, {
+          onlyDirectories: true,
+          absolute: true,
+          followSymbolicLinks: false,
+        });
         found.push(...matches);
       }
+      return this.filterConfinedMatches(found, claudeCliPath, false);
     } catch (error) {
       log.warning(`⚠️  Error searching Claude CLI cache: ${error}`);
+      return [];
     }
-
-    return found;
   }
 
-  /**
-   * Find Claude projects cache
-   */
-  private async findClaudeProjects(): Promise<string[]> {
-    const found: string[] = [];
-
+  private async findClaudeProjects(): Promise<ConfinedTarget[]> {
     try {
       const projectsPath = this.getClaudeProjectsPath();
-
-      if (!(await this.pathExists(projectsPath))) {
-        return found;
+      if (!(await pathExistsNoFollow(projectsPath))) {
+        return [];
       }
-
-      // Search for notebooklm-mcp projects
       const pattern = path.join(projectsPath, "*notebooklm-mcp*");
-      const matches = await globby(pattern, { onlyDirectories: true, absolute: true });
-      found.push(...matches);
+      const matches = await globby(pattern, {
+        onlyDirectories: true,
+        absolute: true,
+        followSymbolicLinks: false,
+      });
+      return this.filterConfinedMatches(matches, projectsPath, false);
     } catch (error) {
       log.warning(`⚠️  Error searching Claude projects: ${error}`);
+      return [];
     }
-
-    return found;
   }
 
-  /**
-   * Find temporary backups
-   */
-  private async findTemporaryBackups(): Promise<string[]> {
-    const found: string[] = [];
-
+  private async findTemporaryBackups(): Promise<ConfinedTarget[]> {
     try {
-      // Search for notebooklm backup directories in temp
       const pattern = path.join(this.tempDir, "notebooklm-backup-*");
-      const matches = await globby(pattern, { onlyDirectories: true, absolute: true });
-      found.push(...matches);
+      const matches = await globby(pattern, {
+        onlyDirectories: true,
+        absolute: true,
+        followSymbolicLinks: false,
+      });
+      return this.filterConfinedMatches(matches, this.tempDir, false);
     } catch (error) {
       log.warning(`⚠️  Error searching temp backups: ${error}`);
+      return [];
     }
-
-    return found;
   }
 
-  /**
-   * Find editor logs (Cursor, VSCode)
-   */
-  private async findEditorLogs(): Promise<string[]> {
-    const found: string[] = [];
-
+  private async findEditorLogs(): Promise<ConfinedTarget[]> {
+    const found: ConfinedTarget[] = [];
     try {
-      const editorPaths = this.getEditorConfigPaths();
-
-      for (const editorPath of editorPaths) {
-        if (!(await this.pathExists(editorPath))) {
+      for (const editorPath of this.getEditorConfigPaths()) {
+        if (!(await pathExistsNoFollow(editorPath))) {
           continue;
         }
-
-        // Search for MCP notebooklm logs
         const pattern = path.join(editorPath, "**/exthost/**/*notebooklm*.log");
-        const matches = await globby(pattern, { onlyFiles: true, absolute: true });
-        found.push(...matches);
+        const matches = await globby(pattern, {
+          onlyFiles: true,
+          absolute: true,
+          followSymbolicLinks: false,
+        });
+        found.push(...(await this.filterConfinedMatches(matches, editorPath, false)));
       }
     } catch (error) {
       log.warning(`⚠️  Error searching editor logs: ${error}`);
     }
-
     return found;
   }
 
-  /**
-   * Find trash files
-   */
-  private async findTrashFiles(): Promise<string[]> {
-    const found: string[] = [];
-
+  private async findTrashFiles(): Promise<ConfinedTarget[]> {
     try {
       const trashPath = this.getTrashPath();
-      if (!trashPath || !(await this.pathExists(trashPath))) {
-        return found;
+      if (!trashPath || !(await pathExistsNoFollow(trashPath))) {
+        return [];
       }
-
-      // Search for notebooklm files in trash
-      const patterns = [
-        path.join(trashPath, "**/*notebooklm*"),
-      ];
-
-      for (const pattern of patterns) {
-        const matches = await globby(pattern, { absolute: true });
-        found.push(...matches);
-      }
+      const pattern = path.join(trashPath, "**/*notebooklm*");
+      const matches = await globby(pattern, {
+        absolute: true,
+        followSymbolicLinks: false,
+      });
+      return this.filterConfinedMatches(matches, trashPath, false);
     } catch (error) {
       log.warning(`⚠️  Error searching trash: ${error}`);
+      return [];
     }
-
-    return found;
   }
 
-  // ============================================================================
-  // Main Cleanup Methods
-  // ============================================================================
+  private async collectCleanupPlan(
+    mode: CleanupMode,
+    preserveLibrary: boolean
+  ): Promise<{
+    categories: CleanupCategory[];
+    targetsByCategory: Map<string, ConfinedTarget[]>;
+    totalPaths: string[];
+    totalSizeBytes: number;
+  }> {
+    const categories: CleanupCategory[] = [];
+    const targetsByCategory = new Map<string, ConfinedTarget[]>();
+    const seenPaths = new Set<string>();
+    let totalSizeBytes = 0;
 
-  /**
-   * Get all paths that would be deleted for a given mode (with categorization)
-   */
+    const addCategory = async (
+      name: string,
+      description: string,
+      optional: boolean,
+      targets: ConfinedTarget[]
+    ): Promise<void> => {
+      const uniqueTargets: ConfinedTarget[] = [];
+      let categoryBytes = 0;
+      for (const target of targets) {
+        if (seenPaths.has(target.targetPath)) continue;
+        seenPaths.add(target.targetPath);
+        categoryBytes += await safeDirectorySize(target.targetPath);
+        uniqueTargets.push(target);
+      }
+      if (uniqueTargets.length > 0) {
+        categories.push({
+          name,
+          description,
+          paths: uniqueTargets.map((t) => t.targetPath),
+          totalBytes: categoryBytes,
+          optional,
+        });
+        targetsByCategory.set(name, uniqueTargets);
+        totalSizeBytes += categoryBytes;
+      }
+    };
+
+    // Category 1: Legacy Installation (-nodejs only)
+    if (isCleanupCategoryAllowed(mode, "legacy_installation")) {
+      const legacyCandidates = [
+        this.legacyPaths.data,
+        this.legacyPaths.config,
+        this.legacyPaths.cache,
+        this.legacyPaths.log,
+        this.legacyPaths.temp,
+        ...this.getManualLegacyPaths(),
+      ];
+      const legacyTargets: ConfinedTarget[] = [];
+      for (const dir of legacyCandidates) {
+        if (await pathExistsNoFollow(dir)) {
+          try {
+            const confined = await assertPathConfined(dir, path.dirname(dir), {
+              allowEqual: false,
+              allowNonExistent: false,
+            });
+            legacyTargets.push({
+              targetPath: confined,
+              rootDir: path.dirname(confined),
+              allowEqual: false,
+            });
+          } catch {
+            // Skip symlink
+          }
+        }
+      }
+      await addCategory(
+        "Legacy Installation (notebooklm-mcp-nodejs)",
+        "Old installation data with -nodejs suffix and legacy config files",
+        false,
+        legacyTargets
+      );
+    }
+
+    // Category 2: Current Installation
+    if (isCleanupCategoryAllowed(mode, "current_installation")) {
+      const currentDirs = preserveLibrary
+        ? [
+            this.currentPaths.config,
+            this.currentPaths.cache,
+            this.currentPaths.log,
+            this.currentPaths.temp,
+            path.join(this.currentPaths.data, "browser_state"),
+            path.join(this.currentPaths.data, "chrome_profile"),
+            path.join(this.currentPaths.data, "chrome_profile_instances"),
+          ]
+        : [
+            this.currentPaths.data,
+            this.currentPaths.config,
+            this.currentPaths.cache,
+            this.currentPaths.log,
+            this.currentPaths.temp,
+          ];
+
+      const currentTargets: ConfinedTarget[] = [];
+      for (const dir of currentDirs) {
+        if (await pathExistsNoFollow(dir)) {
+          try {
+            const confined = await assertPathConfined(dir, path.dirname(dir), {
+              allowEqual: false,
+              allowNonExistent: false,
+            });
+            currentTargets.push({
+              targetPath: confined,
+              rootDir: path.dirname(confined),
+              allowEqual: false,
+            });
+          } catch {
+            // Skip symlink
+          }
+        }
+      }
+
+      const description = preserveLibrary
+        ? "Active installation data and browser profiles (library.json will be preserved)"
+        : "Active installation data and browser profiles";
+
+      await addCategory(
+        "Current Installation (notebooklm-mcp)",
+        description,
+        false,
+        currentTargets
+      );
+    }
+
+    // Category 3: NPM Cache
+    if (isCleanupCategoryAllowed(mode, "npm_cache")) {
+      const npmTargets = await this.findNpmCache();
+      await addCategory(
+        "NPM/NPX Cache",
+        "NPX cached installations of notebooklm-mcp",
+        false,
+        npmTargets
+      );
+    }
+
+    // Category 4: Claude CLI Logs
+    if (isCleanupCategoryAllowed(mode, "claude_cli_logs")) {
+      const cliTargets = await this.findClaudeCliLogs();
+      await addCategory(
+        "Claude CLI MCP Logs",
+        "MCP server logs from Claude CLI",
+        false,
+        cliTargets
+      );
+    }
+
+    // Category 5: Temporary Backups
+    if (isCleanupCategoryAllowed(mode, "temp_backups")) {
+      const backupTargets = await this.findTemporaryBackups();
+      await addCategory(
+        "Temporary Backups",
+        "Temporary backup directories in system temp",
+        false,
+        backupTargets
+      );
+    }
+
+    // Category 6: Claude Projects (deep mode only)
+    if (isCleanupCategoryAllowed(mode, "claude_projects")) {
+      const projectTargets = await this.findClaudeProjects();
+      await addCategory(
+        "Claude Projects Cache",
+        "Project-specific cache in Claude config",
+        true,
+        projectTargets
+      );
+    }
+
+    // Category 7: Editor Logs (deep mode only)
+    if (isCleanupCategoryAllowed(mode, "editor_logs")) {
+      const editorTargets = await this.findEditorLogs();
+      await addCategory(
+        "Editor Logs (Cursor/VSCode)",
+        "MCP logs from code editors",
+        true,
+        editorTargets
+      );
+    }
+
+    // Category 8: Trash Files (deep mode only)
+    if (isCleanupCategoryAllowed(mode, "trash_files")) {
+      const trashTargets = await this.findTrashFiles();
+      await addCategory(
+        "Trash Files",
+        "Deleted notebooklm files in system trash",
+        true,
+        trashTargets
+      );
+    }
+
+    return {
+      categories,
+      targetsByCategory,
+      totalPaths: Array.from(seenPaths),
+      totalSizeBytes,
+    };
+  }
+
   async getCleanupPaths(
     mode: CleanupMode,
     preserveLibrary: boolean = false
@@ -377,313 +529,50 @@ export class CleanupManager {
     totalPaths: string[];
     totalSizeBytes: number;
   }> {
-    const categories: CleanupCategory[] = [];
-    const allPaths: Set<string> = new Set();
-    let totalSizeBytes = 0;
-
-    // Category 1: Legacy Paths (notebooklm-mcp-nodejs & manual legacy paths)
-    if (mode === "legacy" || mode === "all" || mode === "deep") {
-      const legacyPaths: string[] = [];
-      let legacyBytes = 0;
-
-      // Check envPaths-based legacy directories
-      const legacyDirs = [
-        this.legacyPaths.data,
-        this.legacyPaths.config,
-        this.legacyPaths.cache,
-        this.legacyPaths.log,
-        this.legacyPaths.temp,
-      ];
-
-      for (const dir of legacyDirs) {
-        if (await this.pathExists(dir)) {
-          const size = await this.getDirectorySize(dir);
-          legacyPaths.push(dir);
-          legacyBytes += size;
-          allPaths.add(dir);
-        }
-      }
-
-      // CRITICAL: Also check manual legacy paths to catch old config.json files
-      // and any paths that envPaths might miss
-      const manualLegacyPaths = this.getManualLegacyPaths();
-      for (const dir of manualLegacyPaths) {
-        if (await this.pathExists(dir) && !allPaths.has(dir)) {
-          const size = await this.getDirectorySize(dir);
-          legacyPaths.push(dir);
-          legacyBytes += size;
-          allPaths.add(dir);
-        }
-      }
-
-      if (legacyPaths.length > 0) {
-        categories.push({
-          name: "Legacy Installation (notebooklm-mcp-nodejs)",
-          description: "Old installation data with -nodejs suffix and legacy config files",
-          paths: legacyPaths,
-          totalBytes: legacyBytes,
-          optional: false,
-        });
-        totalSizeBytes += legacyBytes;
-      }
-    }
-
-    // Category 2: Current Installation
-    if (mode === "all" || mode === "deep") {
-      const currentPaths: string[] = [];
-      let currentBytes = 0;
-
-      // If preserveLibrary is true, don't delete the data directory itself
-      // Instead, only delete subdirectories
-      const currentDirs = preserveLibrary
-        ? [
-            // Don't include data directory to preserve library.json
-            this.currentPaths.config,
-            this.currentPaths.cache,
-            this.currentPaths.log,
-            this.currentPaths.temp,
-            // Only delete subdirectories, not the parent
-            path.join(this.currentPaths.data, "browser_state"),
-            path.join(this.currentPaths.data, "chrome_profile"),
-            path.join(this.currentPaths.data, "chrome_profile_instances"),
-          ]
-        : [
-            // Delete everything including data directory
-            this.currentPaths.data,
-            this.currentPaths.config,
-            this.currentPaths.cache,
-            this.currentPaths.log,
-            this.currentPaths.temp,
-            // Specific subdirectories (only if parent doesn't exist)
-            path.join(this.currentPaths.data, "browser_state"),
-            path.join(this.currentPaths.data, "chrome_profile"),
-            path.join(this.currentPaths.data, "chrome_profile_instances"),
-          ];
-
-      for (const dir of currentDirs) {
-        if (await this.pathExists(dir) && !allPaths.has(dir)) {
-          const size = await this.getDirectorySize(dir);
-          currentPaths.push(dir);
-          currentBytes += size;
-          allPaths.add(dir);
-        }
-      }
-
-      if (currentPaths.length > 0) {
-        const description = preserveLibrary
-          ? "Active installation data and browser profiles (library.json will be preserved)"
-          : "Active installation data and browser profiles";
-
-        categories.push({
-          name: "Current Installation (notebooklm-mcp)",
-          description,
-          paths: currentPaths,
-          totalBytes: currentBytes,
-          optional: false,
-        });
-        totalSizeBytes += currentBytes;
-      }
-    }
-
-    // Category 3: NPM Cache
-    if (mode === "all" || mode === "deep") {
-      const npmPaths = await this.findNpmCache();
-      if (npmPaths.length > 0) {
-        let npmBytes = 0;
-        for (const p of npmPaths) {
-          if (!allPaths.has(p)) {
-            npmBytes += await this.getDirectorySize(p);
-            allPaths.add(p);
-          }
-        }
-
-        if (npmBytes > 0) {
-          categories.push({
-            name: "NPM/NPX Cache",
-            description: "NPX cached installations of notebooklm-mcp",
-            paths: npmPaths,
-            totalBytes: npmBytes,
-            optional: false,
-          });
-          totalSizeBytes += npmBytes;
-        }
-      }
-    }
-
-    // Category 4: Claude CLI Logs
-    if (mode === "all" || mode === "deep") {
-      const claudeCliPaths = await this.findClaudeCliLogs();
-      if (claudeCliPaths.length > 0) {
-        let claudeCliBytes = 0;
-        for (const p of claudeCliPaths) {
-          if (!allPaths.has(p)) {
-            claudeCliBytes += await this.getDirectorySize(p);
-            allPaths.add(p);
-          }
-        }
-
-        if (claudeCliBytes > 0) {
-          categories.push({
-            name: "Claude CLI MCP Logs",
-            description: "MCP server logs from Claude CLI",
-            paths: claudeCliPaths,
-            totalBytes: claudeCliBytes,
-            optional: false,
-          });
-          totalSizeBytes += claudeCliBytes;
-        }
-      }
-    }
-
-    // Category 5: Temporary Backups
-    if (mode === "all" || mode === "deep") {
-      const backupPaths = await this.findTemporaryBackups();
-      if (backupPaths.length > 0) {
-        let backupBytes = 0;
-        for (const p of backupPaths) {
-          if (!allPaths.has(p)) {
-            backupBytes += await this.getDirectorySize(p);
-            allPaths.add(p);
-          }
-        }
-
-        if (backupBytes > 0) {
-          categories.push({
-            name: "Temporary Backups",
-            description: "Temporary backup directories in system temp",
-            paths: backupPaths,
-            totalBytes: backupBytes,
-            optional: false,
-          });
-          totalSizeBytes += backupBytes;
-        }
-      }
-    }
-
-    // Category 6: Claude Projects (deep mode only)
-    if (mode === "deep") {
-      const projectPaths = await this.findClaudeProjects();
-      if (projectPaths.length > 0) {
-        let projectBytes = 0;
-        for (const p of projectPaths) {
-          if (!allPaths.has(p)) {
-            projectBytes += await this.getDirectorySize(p);
-            allPaths.add(p);
-          }
-        }
-
-        if (projectBytes > 0) {
-          categories.push({
-            name: "Claude Projects Cache",
-            description: "Project-specific cache in Claude config",
-            paths: projectPaths,
-            totalBytes: projectBytes,
-            optional: true,
-          });
-          totalSizeBytes += projectBytes;
-        }
-      }
-    }
-
-    // Category 7: Editor Logs (deep mode only)
-    if (mode === "deep") {
-      const editorPaths = await this.findEditorLogs();
-      if (editorPaths.length > 0) {
-        let editorBytes = 0;
-        for (const p of editorPaths) {
-          if (!allPaths.has(p)) {
-            editorBytes += await this.getFileSize(p);
-            allPaths.add(p);
-          }
-        }
-
-        if (editorBytes > 0) {
-          categories.push({
-            name: "Editor Logs (Cursor/VSCode)",
-            description: "MCP logs from code editors",
-            paths: editorPaths,
-            totalBytes: editorBytes,
-            optional: true,
-          });
-          totalSizeBytes += editorBytes;
-        }
-      }
-    }
-
-    // Category 8: Trash Files (deep mode only)
-    if (mode === "deep") {
-      const trashPaths = await this.findTrashFiles();
-      if (trashPaths.length > 0) {
-        let trashBytes = 0;
-        for (const p of trashPaths) {
-          if (!allPaths.has(p)) {
-            trashBytes += await this.getFileSize(p);
-            allPaths.add(p);
-          }
-        }
-
-        if (trashBytes > 0) {
-          categories.push({
-            name: "Trash Files",
-            description: "Deleted notebooklm files in system trash",
-            paths: trashPaths,
-            totalBytes: trashBytes,
-            optional: true,
-          });
-          totalSizeBytes += trashBytes;
-        }
-      }
-    }
-
+    const plan = await this.collectCleanupPlan(mode, preserveLibrary);
     return {
-      categories,
-      totalPaths: Array.from(allPaths),
-      totalSizeBytes,
+      categories: plan.categories,
+      totalPaths: plan.totalPaths,
+      totalSizeBytes: plan.totalSizeBytes,
     };
   }
 
-  /**
-   * Perform cleanup with safety checks and detailed reporting
-   */
   async performCleanup(
     mode: CleanupMode,
     preserveLibrary: boolean = false
   ): Promise<CleanupResult> {
     log.info(`🧹 Starting cleanup in "${mode}" mode...`);
     if (preserveLibrary) {
-      log.info(`📚 Library preservation enabled - library.json will be kept!`);
+      log.info("📚 Library preservation enabled - library.json will be kept!");
     }
 
-    const { categories, totalSizeBytes } = await this.getCleanupPaths(mode, preserveLibrary);
+    const plan = await this.collectCleanupPlan(mode, preserveLibrary);
     const deletedPaths: string[] = [];
     const failedPaths: string[] = [];
     const categorySummary: Record<string, { count: number; bytes: number }> = {};
 
-    // Delete by category
-    for (const category of categories) {
-      log.info(`\n📦 ${category.name} (${category.paths.length} items, ${this.formatBytes(category.totalBytes)})`);
-
-      if (category.optional) {
-        log.warning(`  ⚠️  Optional category - ${category.description}`);
-      }
-
+    for (const category of plan.categories) {
+      const targets = plan.targetsByCategory.get(category.name) ?? [];
       let categoryDeleted = 0;
       let categoryBytes = 0;
 
-      for (const itemPath of category.paths) {
+      for (const target of targets) {
         try {
-          if (await this.pathExists(itemPath)) {
-            const size = await this.getDirectorySize(itemPath);
-            log.info(`  🗑️  Deleting: ${itemPath}`);
-            await fs.rm(itemPath, { recursive: true, force: true });
-            deletedPaths.push(itemPath);
-            categoryDeleted++;
-            categoryBytes += size;
-            log.success(`  ✅ Deleted: ${itemPath} (${this.formatBytes(size)})`);
+          if (await pathExistsNoFollow(target.targetPath)) {
+            const size = await safeDirectorySize(target.targetPath);
+            log.info(`  🗑️  Deleting: ${target.targetPath}`);
+            const removed = await safeRemoveConfined(target.targetPath, target.rootDir, {
+              allowEqual: target.allowEqual,
+            });
+            if (removed) {
+              deletedPaths.push(target.targetPath);
+              categoryDeleted++;
+              categoryBytes += size;
+            }
           }
         } catch (error) {
-          log.error(`  ❌ Failed to delete: ${itemPath} - ${error}`);
-          failedPaths.push(itemPath);
+          log.error(`  ❌ Failed to delete: ${target.targetPath} - ${error}`);
+          failedPaths.push(target.targetPath);
         }
       }
 
@@ -694,97 +583,27 @@ export class CleanupManager {
     }
 
     const success = failedPaths.length === 0;
-
-    if (success) {
-      log.success(`\n✅ Cleanup complete! Deleted ${deletedPaths.length} items (${this.formatBytes(totalSizeBytes)})`);
-    } else {
-      log.warning(`\n⚠️  Cleanup completed with ${failedPaths.length} errors`);
-      log.success(`  Deleted: ${deletedPaths.length} items`);
-      log.error(`  Failed: ${failedPaths.length} items`);
-    }
-
     return {
       success,
       mode,
       deletedPaths,
       failedPaths,
-      totalSizeBytes,
+      totalSizeBytes: plan.totalSizeBytes,
       categorySummary,
     };
   }
 
-  // ============================================================================
-  // Helper Methods
-  // ============================================================================
-
-  /**
-   * Check if a path exists
-   */
-  private async pathExists(dirPath: string): Promise<boolean> {
-    try {
-      await fs.access(dirPath);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * Get the size of a single file
-   */
-  private async getFileSize(filePath: string): Promise<number> {
-    try {
-      const stats = await fs.stat(filePath);
-      return stats.size;
-    } catch {
-      return 0;
-    }
-  }
-
-  /**
-   * Get the total size of a directory (recursive)
-   */
-  private async getDirectorySize(dirPath: string): Promise<number> {
-    try {
-      const stats = await fs.stat(dirPath);
-      if (!stats.isDirectory()) {
-        return stats.size;
-      }
-
-      let totalSize = 0;
-      const files = await fs.readdir(dirPath);
-
-      for (const file of files) {
-        const filePath = path.join(dirPath, file);
-        const fileStats = await fs.stat(filePath);
-
-        if (fileStats.isDirectory()) {
-          totalSize += await this.getDirectorySize(filePath);
-        } else {
-          totalSize += fileStats.size;
-        }
-      }
-
-      return totalSize;
-    } catch {
-      return 0;
-    }
-  }
-
-  /**
-   * Format bytes to human-readable string
-   */
   formatBytes(bytes: number): string {
-    if (bytes === 0) return "0 Bytes";
+    if (bytes <= 0) return "0 Bytes";
     const k = 1024;
-    const sizes = ["Bytes", "KB", "MB", "GB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
+    const sizes = ["Bytes", "KB", "MB", "GB", "TB"];
+    const i = Math.min(
+      Math.floor(Math.log(bytes) / Math.log(k)),
+      sizes.length - 1
+    );
+    return `${Number.parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
   }
 
-  /**
-   * Get platform-specific path info
-   */
   getPlatformInfo(): {
     platform: string;
     legacyBasePath: string;
@@ -795,7 +614,6 @@ export class CleanupManager {
   } {
     const platform = process.platform;
     let platformName = "Unknown";
-
     switch (platform) {
       case "win32":
         platformName = "Windows";

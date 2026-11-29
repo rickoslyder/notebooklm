@@ -13,7 +13,10 @@ import { chromium } from 'patchright';  // NOT playwright!
 import { execSync } from 'child_process';
 import { existsSync, rmSync } from 'fs';
 
-const CHROME_PROFILE = '/home/agent/.local/share/notebooklm-mcp/chrome_profile';
+import os from 'os';
+import path from 'path';
+
+const CHROME_PROFILE = path.join(os.homedir(), '.local', 'share', 'notebooklm-mcp', 'chrome_profile');
 const TEST_PROFILE = '/tmp/notebooklm-test-profile';
 
 function copyProfile() {
