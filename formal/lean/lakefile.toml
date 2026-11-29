@@ -1,0 +1,5 @@
+name = "notebooklm_tables"
+defaultTargets = ["NotebooklmTables"]
+
+[[lean_lib]]
+name = "NotebooklmTables"
