@@ -1,16 +1,10 @@
-// HTML Content Extraction Library
-// Inspired by Readability.js for smart content detection
+// HTML Content Extraction Library (ZERO innerHTML sinks)
 
-import type { ExtractionResult } from '../types';
+import type { ExtractionMetadata, ExtractionResult } from '../types';
 
-/**
- * Extract main content from a page using heuristics
- * Attempts to find the article/main content area
- */
 export function extractMainContent(doc: Document): Omit<ExtractionResult, 'success'> {
   const metadata = extractMetadata(doc);
 
-  // Try multiple strategies in order of preference
   const content =
     extractFromArticleTag(doc) ||
     extractFromMainTag(doc) ||
@@ -19,65 +13,55 @@ export function extractMainContent(doc: Document): Omit<ExtractionResult, 'succe
     extractFullPageText(doc);
 
   return {
-    title: metadata.title,
+    title: metadata.title || 'Untitled',
     content: cleanText(content),
-    url: window.location.href,
-    metadata
+    url: metadata.url,
+    metadata,
   };
 }
 
-/**
- * Extract all visible text from the page
- */
 export function extractFullPage(doc: Document): Omit<ExtractionResult, 'success'> {
   const metadata = extractMetadata(doc);
   const content = extractFullPageText(doc);
 
   return {
-    title: metadata.title,
+    title: metadata.title || 'Untitled',
     content: cleanText(content),
-    url: window.location.href,
-    metadata
+    url: metadata.url,
+    metadata,
   };
 }
 
-/**
- * Extract metadata from the page (title, description, author, etc.)
- */
-function extractMetadata(doc: Document): Record<string, any> {
+function extractMetadata(doc: Document): ExtractionMetadata {
+  const pageUrl =
+    typeof window !== 'undefined' && window.location ? window.location.href : '';
+  const pageDomain =
+    typeof window !== 'undefined' && window.location ? window.location.hostname : '';
+
   return {
     title: extractTitle(doc),
     description: extractDescription(doc),
     author: extractAuthor(doc),
     publishDate: extractPublishDate(doc),
-    url: window.location.href,
-    domain: window.location.hostname,
-    extractedAt: new Date().toISOString()
+    url: pageUrl,
+    domain: pageDomain,
+    extractedAt: new Date().toISOString(),
   };
 }
 
-/**
- * Extract page title from multiple sources
- */
 function extractTitle(doc: Document): string {
-  // Try meta tags first
   const ogTitle = doc.querySelector('meta[property="og:title"]')?.getAttribute('content');
   if (ogTitle) return ogTitle;
 
   const twitterTitle = doc.querySelector('meta[name="twitter:title"]')?.getAttribute('content');
   if (twitterTitle) return twitterTitle;
 
-  // Try h1
   const h1 = doc.querySelector('h1');
   if (h1?.textContent) return h1.textContent.trim();
 
-  // Fall back to document title
   return doc.title || 'Untitled';
 }
 
-/**
- * Extract description/summary
- */
 function extractDescription(doc: Document): string | null {
   const ogDesc = doc.querySelector('meta[property="og:description"]')?.getAttribute('content');
   if (ogDesc) return ogDesc;
@@ -88,24 +72,19 @@ function extractDescription(doc: Document): string | null {
   return null;
 }
 
-/**
- * Extract author information
- */
 function extractAuthor(doc: Document): string | null {
-  // Try meta tags
   const authorMeta = doc.querySelector('meta[name="author"]')?.getAttribute('content');
   if (authorMeta) return authorMeta;
 
   const ogAuthor = doc.querySelector('meta[property="article:author"]')?.getAttribute('content');
   if (ogAuthor) return ogAuthor;
 
-  // Try common selectors
   const authorSelectors = [
     '.author',
     '.byline',
     '[rel="author"]',
     '.article-author',
-    '.post-author'
+    '.post-author',
   ];
 
   for (const selector of authorSelectors) {
@@ -118,15 +97,12 @@ function extractAuthor(doc: Document): string | null {
   return null;
 }
 
-/**
- * Extract publish date
- */
 function extractPublishDate(doc: Document): string | null {
-  // Try meta tags
-  const publishedTime = doc.querySelector('meta[property="article:published_time"]')?.getAttribute('content');
+  const publishedTime = doc
+    .querySelector('meta[property="article:published_time"]')
+    ?.getAttribute('content');
   if (publishedTime) return publishedTime;
 
-  // Try time elements
   const timeElement = doc.querySelector('time[datetime]');
   if (timeElement) {
     return timeElement.getAttribute('datetime');
@@ -135,29 +111,18 @@ function extractPublishDate(doc: Document): string | null {
   return null;
 }
 
-/**
- * Strategy 1: Extract from <article> tag
- */
 function extractFromArticleTag(doc: Document): string | null {
   const article = doc.querySelector('article');
   if (!article) return null;
-
   return getTextContent(article);
 }
 
-/**
- * Strategy 2: Extract from <main> tag
- */
 function extractFromMainTag(doc: Document): string | null {
   const main = doc.querySelector('main');
   if (!main) return null;
-
   return getTextContent(main);
 }
 
-/**
- * Strategy 3: Try common content selectors
- */
 function extractFromContentSelectors(doc: Document): string | null {
   const contentSelectors = [
     '.article-content',
@@ -168,7 +133,7 @@ function extractFromContentSelectors(doc: Document): string | null {
     '.main-content',
     '[role="main"]',
     '.article-body',
-    '.post-body'
+    '.post-body',
   ];
 
   for (const selector of contentSelectors) {
@@ -181,74 +146,50 @@ function extractFromContentSelectors(doc: Document): string | null {
   return null;
 }
 
-/**
- * Strategy 4: Find the largest text block
- * Uses heuristics to identify the main content area
- */
 function extractFromLargestTextBlock(doc: Document): string | null {
   const candidates: Array<{ element: Element; score: number }> = [];
-
-  // Look for divs with substantial text
   const divs = doc.querySelectorAll('div, section');
 
-  divs.forEach(div => {
+  divs.forEach((div) => {
     const textLength = getTextLength(div);
-
-    // Must have at least 200 characters
     if (textLength < 200) return;
 
-    // Calculate score based on various factors
     let score = textLength;
-
-    // Bonus for semantic tags
     if (div.tagName === 'SECTION') score += 500;
 
-    // Bonus for having paragraphs
     const paragraphs = div.querySelectorAll('p');
     score += paragraphs.length * 100;
 
-    // Penalty for having lots of links (likely navigation)
     const links = div.querySelectorAll('a');
     const linkDensity = links.length / Math.max(1, paragraphs.length);
     if (linkDensity > 0.5) score -= 1000;
 
-    // Penalty for common non-content classes
-    const className = div.className.toLowerCase();
-    if (className.includes('nav') ||
-        className.includes('sidebar') ||
-        className.includes('footer') ||
-        className.includes('header')) {
+    const className = typeof div.className === 'string' ? div.className.toLowerCase() : '';
+    if (
+      className.includes('nav') ||
+      className.includes('sidebar') ||
+      className.includes('footer') ||
+      className.includes('header')
+    ) {
       score -= 2000;
     }
 
     candidates.push({ element: div, score });
   });
 
-  // Sort by score and return the best candidate
   candidates.sort((a, b) => b.score - a.score);
-
   if (candidates.length > 0 && candidates[0].score > 0) {
     return getTextContent(candidates[0].element);
   }
-
   return null;
 }
 
-/**
- * Strategy 5 (fallback): Extract all body text
- */
 function extractFullPageText(doc: Document): string {
   return getTextContent(doc.body);
 }
 
-/**
- * Get text content from an element, preserving structure
- */
 export function getTextContent(element: Element): string {
-  // Clone element to avoid modifying the page
   const clone = element.cloneNode(true) as Element;
-
-  // Remove unwanted elements
   const unwantedSelectors = [
     'script',
     'style',
@@ -261,84 +202,93 @@ export function getTextContent(element: Element): string {
     '.related-posts',
     '.share-buttons',
     '[role="navigation"]',
-    '[role="complementary"]'
+    '[role="complementary"]',
   ];
 
-  unwantedSelectors.forEach(selector => {
-    clone.querySelectorAll(selector).forEach(el => el.remove());
+  unwantedSelectors.forEach((selector) => {
+    clone.querySelectorAll(selector).forEach((el) => el.remove());
   });
 
-  // Get text content
-  let text = clone.textContent || '';
-
-  // Preserve some structure
-  text = text
+  const text = clone.textContent || '';
+  return text
     .split('\n')
-    .map(line => line.trim())
-    .filter(line => line.length > 0)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
     .join('\n');
-
-  return text;
 }
 
-/**
- * Get approximate text length (excluding whitespace)
- */
 function getTextLength(element: Element): number {
   const text = element.textContent || '';
   return text.replace(/\s+/g, ' ').trim().length;
 }
 
-/**
- * Clean extracted text
- */
 function cleanText(text: string): string {
   return text
-    // Remove excessive whitespace
+    .replace(/\r\n/g, '\n')
     .replace(/\n\s*\n\s*\n/g, '\n\n')
-    // Remove leading/trailing whitespace
-    .trim()
-    // Normalize line endings
-    .replace(/\r\n/g, '\n');
+    .trim();
+}
+
+const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ndash: '–',
+  mdash: '—',
+  copy: '©',
+};
+
+function decodeHtmlEntitiesPure(text: string): string {
+  return text.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
+    if (entity.startsWith('#x') || entity.startsWith('#X')) {
+      const code = Number.parseInt(entity.slice(2), 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : full;
+    }
+    if (entity.startsWith('#')) {
+      const code = Number.parseInt(entity.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : full;
+    }
+    const lower = entity.toLowerCase();
+    return Object.hasOwn(NAMED_HTML_ENTITIES, lower)
+      ? NAMED_HTML_ENTITIES[lower]
+      : full;
+  });
 }
 
 /**
- * Convert HTML to Markdown (simple version)
+ * Pure HTML-to-Markdown conversion without any DOM `innerHTML` execution sink.
  */
 export function htmlToMarkdown(html: string): string {
-  // Create a temporary div to parse HTML
-  const div = document.createElement('div');
-  div.innerHTML = html;
+  let markdown = html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
 
-  // Simple conversions
-  let markdown = div.innerHTML;
+  markdown = markdown.replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '# $1\n\n');
+  markdown = markdown.replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '## $1\n\n');
+  markdown = markdown.replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, '### $1\n\n');
 
-  // Headers
-  markdown = markdown.replace(/<h1[^>]*>(.*?)<\/h1>/gi, '# $1\n\n');
-  markdown = markdown.replace(/<h2[^>]*>(.*?)<\/h2>/gi, '## $1\n\n');
-  markdown = markdown.replace(/<h3[^>]*>(.*?)<\/h3>/gi, '### $1\n\n');
+  markdown = markdown.replace(/<(strong|b)[^>]*>([\s\S]*?)<\/\1>/gi, '**$2**');
+  markdown = markdown.replace(/<(em|i)[^>]*>([\s\S]*?)<\/\1>/gi, '*$2*');
 
-  // Bold/Italic
-  markdown = markdown.replace(/<(strong|b)[^>]*>(.*?)<\/\1>/gi, '**$2**');
-  markdown = markdown.replace(/<(em|i)[^>]*>(.*?)<\/\1>/gi, '*$2*');
+  markdown = markdown.replace(
+    /<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+    '[$2]($1)'
+  );
 
-  // Links
-  markdown = markdown.replace(/<a[^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/gi, '[$2]($1)');
-
-  // Lists
-  markdown = markdown.replace(/<li[^>]*>(.*?)<\/li>/gi, '- $1\n');
+  markdown = markdown.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '- $1\n');
   markdown = markdown.replace(/<\/?[uo]l[^>]*>/gi, '\n');
+  markdown = markdown.replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, '$1\n\n');
+  markdown = markdown.replace(/<br\s*\/?>/gi, '\n');
 
-  // Paragraphs
-  markdown = markdown.replace(/<p[^>]*>(.*?)<\/p>/gi, '$1\n\n');
-
-  // Remove remaining HTML tags
   markdown = markdown.replace(/<[^>]+>/g, '');
-
-  // Decode HTML entities
-  const textarea = document.createElement('textarea');
-  textarea.innerHTML = markdown;
-  markdown = textarea.value;
+  markdown = decodeHtmlEntitiesPure(markdown);
 
   return cleanText(markdown);
 }

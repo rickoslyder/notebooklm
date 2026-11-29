@@ -1,5 +1,6 @@
 // Source content formatters for different export formats
-// Based on Kortex extension implementation
+
+import { sanitizeExportFilename } from './security';
 
 export interface SourceContent {
   id: string;
@@ -13,29 +14,35 @@ export interface SourceContent {
   };
 }
 
+function escapeYamlString(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
+}
+
 /**
- * Format source content as Markdown with YAML front matter
+ * Format source content as Markdown with escaped YAML front matter
  */
 export function formatAsMarkdown(source: SourceContent): string {
   const { name, snippets, metadata = {} } = source;
   const date = metadata.dateAdded || new Date().toISOString().split('T')[0];
 
-  // YAML front matter
   let content = '---\n';
-  content += `title: "${name}"\n`;
+  content += `title: "${escapeYamlString(name)}"\n`;
   if (metadata.notebookName) {
-    content += `notebook: "${metadata.notebookName}"\n`;
+    content += `notebook: "${escapeYamlString(metadata.notebookName)}"\n`;
   }
-  content += `date: "${date}"\n`;
+  content += `date: "${escapeYamlString(date)}"\n`;
   if (metadata.url) {
-    content += `url: "${metadata.url}"\n`;
+    content += `url: "${escapeYamlString(metadata.url)}"\n`;
   }
   if (metadata.type) {
-    content += `type: "${metadata.type}"\n`;
+    content += `type: "${escapeYamlString(metadata.type)}"\n`;
   }
   content += '---\n\n';
 
-  // Content
   content += `# ${name}\n\n`;
   content += snippets.join('\n\n');
 
@@ -88,39 +95,46 @@ export function formatAsJSON(source: SourceContent): string {
   return JSON.stringify(exportData, null, 2);
 }
 
-/**
- * Get file extension for format
- */
 export function getFileExtension(format: 'md' | 'txt' | 'json'): string {
   return format;
 }
 
 /**
- * Generate safe filename from source name
+ * Generate zip-slip-safe filename from source name.
  */
-export function generateSafeFilename(sourceName: string, format: 'md' | 'txt' | 'json'): string {
-  // Remove or replace invalid filename characters
-  const safeName = sourceName
-    .replace(/[/\\?%*:|"<>]/g, '-')
-    .replace(/\s+/g, '_')
-    .substring(0, 100); // Limit length
-
-  return `${safeName}.${format}`;
+export function generateSafeFilename(
+  sourceName: string,
+  format: 'md' | 'txt' | 'json'
+): string {
+  return sanitizeExportFilename(sourceName, format);
 }
 
 /**
- * Format all sources for batch export
+ * Format all sources for batch export with deterministic deduplication on collisions.
  */
 export function formatAllSources(
   sources: SourceContent[],
   format: 'md' | 'txt' | 'json'
 ): Map<string, string> {
   const files = new Map<string, string>();
+  const usedLower = new Set<string>();
 
-  sources.forEach(source => {
-    const filename = generateSafeFilename(source.name, format);
+  sources.forEach((source) => {
+    const baseFilename = generateSafeFilename(source.name, format);
+    const extSuffix = `.${format}`;
+    const stem = baseFilename.endsWith(extSuffix)
+      ? baseFilename.slice(0, -extSuffix.length)
+      : baseFilename;
+
+    let candidate = baseFilename;
+    let counter = 2;
+    while (usedLower.has(candidate.toLowerCase())) {
+      candidate = `${stem}_${counter}${extSuffix}`;
+      counter++;
+    }
+    usedLower.add(candidate.toLowerCase());
+
     let content: string;
-
     switch (format) {
       case 'md':
         content = formatAsMarkdown(source);
@@ -135,7 +149,7 @@ export function formatAllSources(
         content = formatAsPlainText(source);
     }
 
-    files.set(filename, content);
+    files.set(candidate, content);
   });
 
   return files;

@@ -7,19 +7,25 @@ export const StatsPanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    loadStats();
+    let active = true;
+    const loadStats = async () => {
+      try {
+        const usageStats = await getUsageStats();
+        if (!active) return;
+        setStats(usageStats);
+      } catch (error) {
+        console.error('Failed to load stats:', error);
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+    void loadStats();
+    return () => {
+      active = false;
+    };
   }, []);
-
-  const loadStats = async () => {
-    try {
-      const usageStats = await getUsageStats();
-      setStats(usageStats);
-    } catch (error) {
-      console.error('Failed to load stats:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   if (loading) {
     return (

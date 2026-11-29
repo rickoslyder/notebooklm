@@ -5,7 +5,7 @@ export interface Notebook {
   title: string;
   emoji: string;
   sourceCount?: number;
-  raw?: any;
+  raw?: unknown;
 }
 
 export interface Source {
@@ -52,20 +52,41 @@ export interface UserSettings {
   preserveFormatting?: boolean;
 }
 
+export interface ExtractionMetadata {
+  title?: string;
+  description?: string | null;
+  author?: string | null;
+  publishDate?: string | null;
+  url?: string;
+  domain?: string;
+  extractedAt?: string;
+  parser?: string;
+  parserIcon?: string;
+  parserDescription?: string;
+  extractionMode?: string;
+  selectionLength?: number;
+  wordCount?: number;
+  charCount?: number;
+  elementTag?: string;
+  elementClass?: string;
+  elementId?: string;
+}
+
 export interface ExtractionResult {
   success: boolean;
   title: string;
   content: string;
   url?: string;
   error?: string;
-  metadata?: Record<string, any>;
+  metadata?: ExtractionMetadata;
 }
 
 export interface SourceDetails {
   id: string;
   name: string;
   type: 'URL' | 'TEXT' | 'YOUTUBE';
-  raw?: any;
+  textContentSnippets?: string[];
+  raw?: unknown;
 }
 
 // YouTube-related types

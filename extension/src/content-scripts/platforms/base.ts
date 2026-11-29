@@ -1,5 +1,8 @@
 // Base platform interface for content script button injection
 
+import { isHostExactOrSubdomain } from '../../lib/security';
+import type { NotebookLMButton } from '../ui/button';
+
 export interface PlatformSelectors {
   UI_TARGET_ELEMENT: string;
   FALLBACK_ELEMENT?: string;
@@ -20,7 +23,7 @@ export interface ScrapedContent {
   title: string;
   content: string;
   url: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
   // For importing multiple sources (e.g., YouTube search results)
   sources?: Array<{ type: 'URL' | 'TEXT' | 'YOUTUBE'; url: string; title: string }>;
 }
@@ -35,6 +38,7 @@ export abstract class BasePlatform implements PlatformConfig {
   protected observer: MutationObserver | null = null;
   protected portal: HTMLElement | null = null;
   protected button: HTMLElement | null = null;
+  protected buttonComponent: NotebookLMButton | null = null;
 
   abstract scrapeContent(): Promise<ScrapedContent | null>;
   abstract injectUI(onImport: ImportCallback): void;
@@ -43,8 +47,7 @@ export abstract class BasePlatform implements PlatformConfig {
    * Check if current page matches this platform
    */
   matches(): boolean {
-    const hostname = window.location.hostname;
-    return this.hostnames.some(h => hostname.includes(h));
+    return isHostExactOrSubdomain(window.location.hostname, this.hostnames);
   }
 
   /**
@@ -54,6 +57,10 @@ export abstract class BasePlatform implements PlatformConfig {
     if (this.observer) {
       this.observer.disconnect();
       this.observer = null;
+    }
+    if (this.buttonComponent) {
+      this.buttonComponent.destroy();
+      this.buttonComponent = null;
     }
     if (this.portal) {
       this.portal.remove();

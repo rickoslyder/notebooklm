@@ -34,24 +34,24 @@ export interface QuizData {
 /**
  * Check if data contains flashcards
  */
-export function isFlashcardData(data: any): data is FlashcardData {
+export function isFlashcardData(data: unknown): data is FlashcardData {
   return !!(
     data &&
     typeof data === 'object' &&
     'flashcards' in data &&
-    Array.isArray(data.flashcards)
+    Array.isArray((data as { flashcards?: unknown }).flashcards)
   );
 }
 
 /**
  * Check if data contains quiz questions
  */
-export function isQuizData(data: any): data is QuizData {
+export function isQuizData(data: unknown): data is QuizData {
   return !!(
     data &&
     typeof data === 'object' &&
     'quiz' in data &&
-    Array.isArray(data.quiz)
+    Array.isArray((data as { quiz?: unknown }).quiz)
   );
 }
 

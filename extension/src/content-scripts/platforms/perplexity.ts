@@ -62,10 +62,11 @@ export class PerplexityPlatform extends BasePlatform {
 
       // Create button if it doesn't exist
       if (!this.button) {
-        this.button = new NotebookLMButton({
+        this.buttonComponent = new NotebookLMButton({
           className: 'rounded-full transition-colors hover:bg-neutral-200 dark:hover:bg-neutral-700 p-2',
           onClick: () => this.handleButtonClick(),
-        }).getElement();
+        });
+        this.button = this.buttonComponent.getElement();
 
         // Create dropdown
         this.dropdown = new NotebookDropdown({

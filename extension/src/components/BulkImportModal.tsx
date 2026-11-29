@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Grid3x3, Youtube, Rss, Link as LinkIcon, AlertCircle } from 'lucide-react';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
@@ -10,10 +10,12 @@ import {
   requestPageLinksExtraction,
   type BulkImportItem
 } from '../lib/bulkImport';
+import { isAllowedYouTubeHost } from '../lib/security';
+import type { Notebook } from '../types';
 
 interface BulkImportModalProps {
   notebookId: string;
-  notebooks: any[]; // List of available notebooks
+  notebooks: Notebook[]; // List of available notebooks
   onImport: (items: BulkImportItem[], notebookId: string, createNew?: boolean, newNotebookTitle?: string) => void;
   onClose: () => void;
 }
@@ -155,6 +157,14 @@ const BrowserTabsImport: React.FC<{ onImport: (items: BulkImportItem[]) => void 
   const [tabs, setTabs] = useState<BulkImportItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleLoadTabs = async () => {
     setLoading(true);
@@ -162,11 +172,15 @@ const BrowserTabsImport: React.FC<{ onImport: (items: BulkImportItem[]) => void 
 
     try {
       const browserTabs = await getBrowserTabs();
+      if (!mountedRef.current) return;
       setTabs(browserTabs);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError((err as Error).message);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -272,27 +286,34 @@ const YouTubePlaylistImport: React.FC<{ onImport: (items: BulkImportItem[]) => v
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [currentPagePlaylist, setCurrentPagePlaylist] = useState<string | null>(null);
+  const mountedRef = useRef(true);
 
   // Check if current page is a YouTube playlist
-  React.useEffect(() => {
+  useEffect(() => {
+    mountedRef.current = true;
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (!mountedRef.current) return;
       const currentTab = tabs[0];
       if (currentTab?.url) {
         try {
           const url = new URL(currentTab.url);
-          if ((url.hostname === 'www.youtube.com' || url.hostname === 'youtube.com') &&
-              url.searchParams.has('list')) {
+          if (
+            (url.protocol === 'https:' || url.protocol === 'http:') &&
+            isAllowedYouTubeHost(url.hostname) &&
+            url.searchParams.has('list')
+          ) {
             setCurrentPagePlaylist(currentTab.url);
             // Auto-populate the URL
-            if (!playlistUrl) {
-              setPlaylistUrl(currentTab.url);
-            }
+            setPlaylistUrl((prev) => prev || currentTab.url || '');
           }
-        } catch (e) {
+        } catch {
           // Invalid URL, ignore
         }
       }
     });
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const handleParse = async () => {
@@ -303,11 +324,15 @@ const YouTubePlaylistImport: React.FC<{ onImport: (items: BulkImportItem[]) => v
 
     try {
       const parsedVideos = await parseYouTubePlaylist(playlistUrl);
+      if (!mountedRef.current) return;
       setVideos(parsedVideos);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError((err as Error).message);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -427,6 +452,14 @@ const RSSFeedImport: React.FC<{ onImport: (items: BulkImportItem[]) => void }> =
   const [items, setItems] = useState<BulkImportItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleParse = async () => {
     if (!feedUrl.trim()) return;
@@ -436,11 +469,15 @@ const RSSFeedImport: React.FC<{ onImport: (items: BulkImportItem[]) => void }> =
 
     try {
       const parsedItems = await parseRSSFeed(feedUrl);
+      if (!mountedRef.current) return;
       setItems(parsedItems);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError((err as Error).message);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -549,6 +586,14 @@ const PageLinksImport: React.FC<{ onImport: (items: BulkImportItem[]) => void }>
   const [links, setLinks] = useState<BulkImportItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleExtractLinks = async () => {
     setLoading(true);
@@ -556,11 +601,15 @@ const PageLinksImport: React.FC<{ onImport: (items: BulkImportItem[]) => void }>
 
     try {
       const extractedLinks = await requestPageLinksExtraction();
+      if (!mountedRef.current) return;
       setLinks(extractedLinks);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError((err as Error).message);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 

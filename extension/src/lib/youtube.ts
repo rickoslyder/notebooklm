@@ -1,5 +1,6 @@
-// YouTube URL parsing and playlist/channel fetching
-// Based on YouTube-to-NotebookLM extension implementation
+// YouTube URL parsing and playlist/channel helpers (strict host & scheme validation)
+
+import { isAllowedYouTubeHost, isSafeHttpUrl } from './security';
 
 export interface YouTubeVideo {
   videoId: string;
@@ -20,166 +21,112 @@ export interface ChannelInfo {
   continuation?: string;
 }
 
-/**
- * Extract video ID from various YouTube URL formats
- */
+const VIDEO_ID_PATTERN = /^[a-zA-Z0-9_-]{11}$/;
+const PLAYLIST_ID_PATTERN = /^[a-zA-Z0-9_-]{2,128}$/;
+
+function parseYouTubeUrl(url: string): URL | null {
+  if (!isSafeHttpUrl(url)) return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (!isAllowedYouTubeHost(parsed.hostname)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function extractVideoId(url: string): string | null {
-  try {
-    const urlObj = new URL(url);
+  const urlObj = parseYouTubeUrl(url);
+  if (!urlObj) return null;
 
-    // Standard watch URL: youtube.com/watch?v=VIDEO_ID
-    const vParam = urlObj.searchParams.get('v');
-    if (vParam) {
-      return vParam;
-    }
+  const host = urlObj.hostname.toLowerCase();
 
-    // Shorts URL: youtube.com/shorts/VIDEO_ID
-    const shortsMatch = urlObj.pathname.match(/\/shorts\/([a-zA-Z0-9_-]+)/);
-    if (shortsMatch) {
-      return shortsMatch[1];
-    }
-
-    // Embed URL: youtube.com/embed/VIDEO_ID
-    const embedMatch = urlObj.pathname.match(/\/embed\/([a-zA-Z0-9_-]+)/);
-    if (embedMatch) {
-      return embedMatch[1];
-    }
-
-    // Short URL: youtu.be/VIDEO_ID
-    if (urlObj.hostname === 'youtu.be') {
-      const pathMatch = urlObj.pathname.match(/\/([a-zA-Z0-9_-]+)/);
-      if (pathMatch) {
-        return pathMatch[1];
-      }
-    }
-
-    return null;
-  } catch {
-    return null;
+  if (host === 'youtu.be') {
+    const pathMatch = urlObj.pathname.match(/^\/([a-zA-Z0-9_-]{11})(?:\/|$)/);
+    return pathMatch ? pathMatch[1] : null;
   }
+
+  const vParam = urlObj.searchParams.get('v');
+  if (vParam && VIDEO_ID_PATTERN.test(vParam)) {
+    return vParam;
+  }
+
+  const shortsMatch = urlObj.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{11})(?:\/|$)/);
+  if (shortsMatch) {
+    return shortsMatch[1];
+  }
+
+  const embedMatch = urlObj.pathname.match(/^\/embed\/([a-zA-Z0-9_-]{11})(?:\/|$)/);
+  if (embedMatch) {
+    return embedMatch[1];
+  }
+
+  return null;
 }
 
-/**
- * Extract playlist ID from YouTube URL
- */
 export function extractPlaylistId(url: string): string | null {
-  try {
-    const urlObj = new URL(url);
-    const listParam = urlObj.searchParams.get('list');
+  const urlObj = parseYouTubeUrl(url);
+  if (!urlObj) return null;
 
-    if (listParam && listParam.startsWith('PL')) {
-      return listParam;
-    }
-
-    // Playlist URL: youtube.com/playlist?list=PLAYLIST_ID
-    if (urlObj.pathname === '/playlist' && listParam) {
-      return listParam;
-    }
-
-    return null;
-  } catch {
+  const listParam = urlObj.searchParams.get('list');
+  if (!listParam || !PLAYLIST_ID_PATTERN.test(listParam)) {
     return null;
   }
+
+  if (listParam.startsWith('PL') || urlObj.pathname === '/playlist') {
+    return listParam;
+  }
+
+  return null;
 }
 
-/**
- * Extract channel ID from YouTube URL
- */
 export function extractChannelId(url: string): string | null {
-  try {
-    const urlObj = new URL(url);
+  const urlObj = parseYouTubeUrl(url);
+  if (!urlObj || urlObj.hostname.toLowerCase() === 'youtu.be') return null;
 
-    // Direct channel URL: youtube.com/channel/CHANNEL_ID
-    const channelMatch = urlObj.pathname.match(/\/channel\/([a-zA-Z0-9_-]+)/);
-    if (channelMatch) {
-      return channelMatch[1];
-    }
+  const channelMatch = urlObj.pathname.match(/^\/channel\/([a-zA-Z0-9_-]+)/);
+  if (channelMatch) return channelMatch[1];
 
-    // Handle @username format: youtube.com/@username
-    const usernameMatch = urlObj.pathname.match(/\/@([a-zA-Z0-9_-]+)/);
-    if (usernameMatch) {
-      // Note: This requires fetching the page to get the actual channel ID
-      // For now, return the username with @ prefix as an identifier
-      return `@${usernameMatch[1]}`;
-    }
+  const usernameMatch = urlObj.pathname.match(/^\/@([a-zA-Z0-9_.-]+)/);
+  if (usernameMatch) return `@${usernameMatch[1]}`;
 
-    // Custom URL: youtube.com/c/CUSTOM_NAME
-    const customMatch = urlObj.pathname.match(/\/c\/([a-zA-Z0-9_-]+)/);
-    if (customMatch) {
-      return `c/${customMatch[1]}`;
-    }
+  const customMatch = urlObj.pathname.match(/^\/c\/([a-zA-Z0-9_-]+)/);
+  if (customMatch) return `c/${customMatch[1]}`;
 
-    // User URL: youtube.com/user/USERNAME
-    const userMatch = urlObj.pathname.match(/\/user\/([a-zA-Z0-9_-]+)/);
-    if (userMatch) {
-      return `user/${userMatch[1]}`;
-    }
+  const userMatch = urlObj.pathname.match(/^\/user\/([a-zA-Z0-9_-]+)/);
+  if (userMatch) return `user/${userMatch[1]}`;
 
-    return null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
-/**
- * Check if URL is a YouTube video
- */
 export function isYouTubeVideo(url: string): boolean {
   return extractVideoId(url) !== null;
 }
 
-/**
- * Check if URL is a YouTube playlist
- */
 export function isYouTubePlaylist(url: string): boolean {
   return extractPlaylistId(url) !== null;
 }
 
-/**
- * Check if URL is a YouTube channel
- */
 export function isYouTubeChannel(url: string): boolean {
-  try {
-    const urlObj = new URL(url);
-    return (
-      urlObj.hostname.includes('youtube.com') &&
-      (urlObj.pathname.startsWith('/channel/') ||
-        urlObj.pathname.startsWith('/@') ||
-        urlObj.pathname.startsWith('/c/') ||
-        urlObj.pathname.startsWith('/user/'))
-    );
-  } catch {
-    return false;
-  }
+  return extractChannelId(url) !== null;
 }
 
-/**
- * Check if URL is YouTube search results
- */
 export function isYouTubeSearch(url: string): boolean {
-  try {
-    const urlObj = new URL(url);
-    return (
-      urlObj.hostname.includes('youtube.com') &&
-      urlObj.pathname === '/results' &&
-      urlObj.searchParams.has('search_query')
-    );
-  } catch {
-    return false;
-  }
+  const urlObj = parseYouTubeUrl(url);
+  if (!urlObj || urlObj.hostname.toLowerCase() === 'youtu.be') return false;
+  return urlObj.pathname === '/results' && urlObj.searchParams.has('search_query');
 }
 
-/**
- * Convert video ID to full YouTube URL
- */
 export function videoIdToURL(videoId: string): string {
+  if (!VIDEO_ID_PATTERN.test(videoId)) {
+    throw new Error('Invalid YouTube video ID');
+  }
   return `https://www.youtube.com/watch?v=${videoId}`;
 }
 
-/**
- * Determine YouTube URL type
- */
-export function getYouTubeURLType(url: string): 'video' | 'playlist' | 'channel' | 'search' | 'unknown' {
+export function getYouTubeURLType(
+  url: string
+): 'video' | 'playlist' | 'channel' | 'search' | 'unknown' {
   if (isYouTubePlaylist(url)) return 'playlist';
   if (isYouTubeChannel(url)) return 'channel';
   if (isYouTubeSearch(url)) return 'search';
@@ -187,27 +134,10 @@ export function getYouTubeURLType(url: string): 'video' | 'playlist' | 'channel'
   return 'unknown';
 }
 
-/**
- * Parse YouTube playlist (simplified - real implementation would use YouTube API)
- * This is a placeholder for the full implementation that would require:
- * - YouTube API key or internal API authentication
- * - Pagination handling with continuation tokens
- * - Video metadata extraction
- */
 export async function fetchPlaylistVideos(
   playlistId: string,
   _maxVideos: number = 50
 ): Promise<PlaylistInfo> {
-  // This is a simplified version. Full implementation would:
-  // 1. Fetch playlist data from YouTube internal API with authentication
-  // 2. Parse video list with continuation tokens for pagination
-  // 3. Return up to maxVideos (capped at 300 like the YouTube extension)
-
-  console.warn(
-    '[YouTube] fetchPlaylistVideos requires YouTube API integration. ' +
-    'Use the YouTube-to-NotebookLM extension for full playlist support.'
-  );
-
   return {
     playlistId,
     videos: [],
@@ -216,18 +146,10 @@ export async function fetchPlaylistVideos(
   };
 }
 
-/**
- * Parse YouTube channel videos (simplified - real implementation would use YouTube API)
- */
 export async function fetchChannelVideos(
   channelId: string,
   _maxVideos: number = 50
 ): Promise<ChannelInfo> {
-  console.warn(
-    '[YouTube] fetchChannelVideos requires YouTube API integration. ' +
-    'Use the YouTube-to-NotebookLM extension for full channel support.'
-  );
-
   return {
     channelId,
     videos: [],
@@ -235,14 +157,8 @@ export async function fetchChannelVideos(
   };
 }
 
-/**
- * Extract video URLs from current YouTube search results page
- * This would be called from a content script on youtube.com/results
- */
 export function extractSearchResultVideos(doc: Document): YouTubeVideo[] {
   const videos: YouTubeVideo[] = [];
-
-  // Find all video links in search results
   const videoLinks = doc.querySelectorAll('[role="main"] #video-title');
 
   videoLinks.forEach((link) => {
@@ -250,18 +166,14 @@ export function extractSearchResultVideos(doc: Document): YouTubeVideo[] {
     if (!href) return;
 
     let videoId: string | null = null;
-
-    // Handle shorts format
     if (href.startsWith('/shorts/')) {
-      const match = href.match(/\/shorts\/([a-zA-Z0-9_-]+)/);
+      const match = href.match(/^\/shorts\/([a-zA-Z0-9_-]{11})/);
       videoId = match ? match[1] : null;
     } else {
-      // Regular video format
-      try {
-        const params = new URLSearchParams(href.split('?')[1]);
-        videoId = params.get('v');
-      } catch {
-        // Invalid URL
+      const queryPart = href.split('?')[1];
+      if (queryPart) {
+        const v = new URLSearchParams(queryPart).get('v');
+        if (v && VIDEO_ID_PATTERN.test(v)) videoId = v;
       }
     }
 
@@ -277,51 +189,41 @@ export function extractSearchResultVideos(doc: Document): YouTubeVideo[] {
   return videos;
 }
 
-/**
- * Extract video URLs from current YouTube playlist page
- * This would be called from a content script on youtube.com/playlist
- */
 export function extractPlaylistPageVideos(doc: Document): YouTubeVideo[] {
   const videos: YouTubeVideo[] = [];
-
-  // Find all video elements in playlist
   const videoElements = doc.querySelectorAll('ytd-playlist-video-renderer');
 
   videoElements.forEach((element) => {
-    const link = element.querySelector('a#video-title') as HTMLAnchorElement;
+    const link = element.querySelector('a#video-title') as HTMLAnchorElement | null;
     if (!link) return;
 
     const href = link.getAttribute('href');
     if (!href) return;
 
-    try {
-      const params = new URLSearchParams(href.split('?')[1]);
-      const videoId = params.get('v');
+    const queryPart = href.split('?')[1];
+    if (!queryPart) return;
+    const videoId = new URLSearchParams(queryPart).get('v');
 
-      if (videoId) {
-        videos.push({
-          videoId,
-          url: videoIdToURL(videoId),
-          title: link.textContent?.trim() || undefined,
-        });
-      }
-    } catch {
-      // Invalid URL
+    if (videoId && VIDEO_ID_PATTERN.test(videoId)) {
+      videos.push({
+        videoId,
+        url: videoIdToURL(videoId),
+        title: link.textContent?.trim() || undefined,
+      });
     }
   });
 
   return videos;
 }
 
-/**
- * Get search query from YouTube search URL
- */
 export function getSearchQuery(url: string): string | null {
+  const urlObj = parseYouTubeUrl(url);
+  if (!urlObj) return null;
+  const query = urlObj.searchParams.get('search_query');
+  if (!query) return null;
   try {
-    const urlObj = new URL(url);
-    const query = urlObj.searchParams.get('search_query');
-    return query ? decodeURIComponent(query) : null;
+    return decodeURIComponent(query);
   } catch {
-    return null;
+    return query;
   }
 }

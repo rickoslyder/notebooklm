@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X, Sparkles } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import type { Milestone } from '../lib/analytics';
@@ -9,6 +9,9 @@ interface MilestoneToastProps {
 }
 
 export const MilestoneToast: React.FC<MilestoneToastProps> = ({ milestone, onClose }) => {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     // Trigger confetti animation
     const duration = 3000;
@@ -42,13 +45,15 @@ export const MilestoneToast: React.FC<MilestoneToastProps> = ({ milestone, onClo
     }, 250);
 
     // Auto-dismiss after 5 seconds
-    const timeout = setTimeout(onClose, 5000);
+    const timeout = setTimeout(() => {
+      onCloseRef.current();
+    }, 5000);
 
     return () => {
       clearInterval(interval);
       clearTimeout(timeout);
     };
-  }, [onClose]);
+  }, [milestone.id]);
 
   return (
     <div className="fixed top-4 right-4 z-50 animate-slide-in-right">
