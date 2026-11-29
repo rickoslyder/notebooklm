@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Settings2, Save, RefreshCw, User } from 'lucide-react';
 import { Button } from './ui/Button';
 import { Select } from './ui/Select';
@@ -20,32 +20,43 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ notebooks }) => {
   const [accounts, setAccounts] = useState<GoogleAccount[]>([]);
   const [selectedAccountIndex, setSelectedAccountIndex] = useState<string>('');
   const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    loadSettings();
-    loadAccounts();
+    mountedRef.current = true;
+    void loadSettings();
+    void loadAccounts();
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   const loadSettings = async () => {
     setLoading(true);
     try {
       const userSettings = await storage.getSettings();
+      if (!mountedRef.current) return;
       setSettings(userSettings);
-    } catch (error) {
+    } catch {
+      if (!mountedRef.current) return;
       setMessage({ type: 'error', text: 'Failed to load settings' });
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const loadAccounts = async () => {
     try {
       const result = await listGoogleAccounts();
+      if (!mountedRef.current) return;
       if (result.accounts.length > 0) {
         setAccounts(result.accounts);
 
         // Load currently selected account
         const currentAccount = await getSelectedAccount();
+        if (!mountedRef.current) return;
         if (currentAccount) {
           setSelectedAccountIndex(currentAccount);
         } else if (result.accounts.length > 0) {
@@ -75,11 +86,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ notebooks }) => {
         notebookLMClient.setAccount(selectedAccountIndex);
       }
 
+      if (!mountedRef.current) return;
       setMessage({ type: 'success', text: 'Settings saved successfully!' });
-    } catch (error) {
+    } catch {
+      if (!mountedRef.current) return;
       setMessage({ type: 'error', text: 'Failed to save settings' });
     } finally {
-      setSaving(false);
+      if (mountedRef.current) {
+        setSaving(false);
+      }
     }
   };
 
@@ -97,11 +112,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ notebooks }) => {
 
     try {
       await storage.updateSettings(defaultSettings);
+      if (!mountedRef.current) return;
       setMessage({ type: 'success', text: 'Settings reset to defaults' });
-    } catch (error) {
+    } catch {
+      if (!mountedRef.current) return;
       setMessage({ type: 'error', text: 'Failed to reset settings' });
     } finally {
-      setSaving(false);
+      if (mountedRef.current) {
+        setSaving(false);
+      }
     }
   };
 
@@ -117,11 +136,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ notebooks }) => {
     setLoadingAccounts(true);
     try {
       await loadAccounts();
+      if (!mountedRef.current) return;
       setMessage({ type: 'success', text: 'Accounts refreshed successfully!' });
-    } catch (error) {
+    } catch {
+      if (!mountedRef.current) return;
       setMessage({ type: 'error', text: 'Failed to refresh accounts' });
     } finally {
-      setLoadingAccounts(false);
+      if (mountedRef.current) {
+        setLoadingAccounts(false);
+      }
     }
   };
 
@@ -226,7 +249,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ notebooks }) => {
                     name="extractionMode"
                     value="main"
                     checked={settings.extractionMode === 'main' || !settings.extractionMode}
-                    onChange={(e) => updateSetting('extractionMode', e.target.value as any)}
+                    onChange={() => updateSetting('extractionMode', 'main')}
                     className="h-4 w-4 text-primary-600"
                   />
                   <div className="flex-1">
@@ -241,7 +264,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ notebooks }) => {
                     name="extractionMode"
                     value="full"
                     checked={settings.extractionMode === 'full'}
-                    onChange={(e) => updateSetting('extractionMode', e.target.value as any)}
+                    onChange={() => updateSetting('extractionMode', 'full')}
                     className="h-4 w-4 text-primary-600"
                   />
                   <div className="flex-1">
@@ -256,7 +279,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ notebooks }) => {
                     name="extractionMode"
                     value="ask"
                     checked={settings.extractionMode === 'ask'}
-                    onChange={(e) => updateSetting('extractionMode', e.target.value as any)}
+                    onChange={() => updateSetting('extractionMode', 'ask')}
                     className="h-4 w-4 text-primary-600"
                   />
                   <div className="flex-1">

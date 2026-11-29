@@ -1,8 +1,43 @@
 import { notebookLMClient } from '../lib/api';
 import { storage } from '../lib/storage';
 import { initializeAccount } from '../lib/accounts';
-import { initializeAnalytics, trackImport, trackExport, trackNotebookCreated } from '../lib/analytics';
-import type { Source } from '../types';
+import {
+  initializeAnalytics,
+  trackImport,
+  trackExport,
+  trackNotebookCreated,
+} from '../lib/analytics';
+import {
+  isActionAllowedForSender,
+  isAuthorizedRuntimeSender,
+  isSafeHttpUrl,
+  isValidNotebookId,
+} from '../lib/security';
+import type { ExtractionResult, Source, UserSettings } from '../types';
+
+interface BulkItemResult {
+  source: Source;
+  result?: unknown;
+  error?: string;
+  success: boolean;
+}
+
+function isValidSourcePayload(raw: unknown): raw is Source {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  if (obj.type === 'URL' || obj.type === 'YOUTUBE') {
+    return typeof obj.url === 'string' && isSafeHttpUrl(obj.url);
+  }
+  if (obj.type === 'TEXT') {
+    return (
+      typeof obj.content === 'string' &&
+      obj.content.length > 0 &&
+      obj.content.length <= 500_000 &&
+      (obj.title === undefined || typeof obj.title === 'string')
+    );
+  }
+  return false;
+}
 
 // Context menu setup
 chrome.runtime.onInstalled.addListener(async () => {
@@ -12,10 +47,7 @@ chrome.runtime.onInstalled.addListener(async () => {
     contexts: ['page', 'selection', 'link'],
   });
 
-  // Initialize account on installation
-  initializeAccount(notebookLMClient);
-
-  // Initialize analytics
+  await initializeAccount(notebookLMClient);
   await initializeAnalytics();
 });
 
@@ -23,25 +55,20 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'add-to-notebooklm' && tab) {
     try {
-      // If selection text, store it and open popup for preview
       if (info.selectionText) {
         await chrome.storage.session.set({
           pendingSelection: {
             text: info.selectionText,
-            url: tab.url,
-            title: tab.title,
-            timestamp: Date.now()
-          }
+            url: tab.url && isSafeHttpUrl(tab.url) ? tab.url : '',
+            title: tab.title || 'Selected Text',
+            timestamp: Date.now(),
+          },
         });
-
-        // Open the popup
         chrome.action.openPopup();
         return;
       }
 
-      // For non-selection (page/link), use direct add
       const notebooks = await notebookLMClient.listNotebooks();
-
       if (notebooks.length === 0) {
         const notebook = await notebookLMClient.createNotebook('Web Clips');
         await addToNotebook(notebook.id, info, tab);
@@ -63,13 +90,17 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         type: 'basic',
         iconUrl: '/icons/icon128.png',
         title: 'Error',
-        message: 'Failed to add content: ' + (error as Error).message,
+        message: `Failed to add content: ${error instanceof Error ? error.message : String(error)}`,
       });
     }
   }
 });
 
-async function addToNotebook(notebookId: string, info: chrome.contextMenus.OnClickData, tab: chrome.tabs.Tab) {
+async function addToNotebook(
+  notebookId: string,
+  info: chrome.contextMenus.OnClickData,
+  tab: chrome.tabs.Tab
+): Promise<void> {
   let source: Source;
 
   if (info.selectionText) {
@@ -78,247 +109,322 @@ async function addToNotebook(notebookId: string, info: chrome.contextMenus.OnCli
       title: tab.title,
       content: info.selectionText,
     };
-  } else if (info.linkUrl) {
+  } else if (info.linkUrl && isSafeHttpUrl(info.linkUrl)) {
     source = {
       type: 'URL',
       url: info.linkUrl,
     };
-  } else if (tab.url) {
+  } else if (tab.url && isSafeHttpUrl(tab.url)) {
     source = {
       type: 'URL',
       url: tab.url,
     };
   } else {
-    throw new Error('No valid content to import');
+    throw new Error('No valid HTTP/HTTPS content to import');
   }
 
   await notebookLMClient.addSource(notebookId, source);
   await storage.incrementImportCount();
 }
 
-// Handle messages from popup/content scripts
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+// Handle messages strictly from this extension's own contexts
+chrome.runtime.onMessage.addListener((request: unknown, sender, sendResponse) => {
   handleMessage(request, sender).then(sendResponse);
-  return true; // Keep channel open for async response
+  return true;
 });
 
-async function handleMessage(request: any, _sender: chrome.runtime.MessageSender) {
+async function handleMessage(
+  request: unknown,
+  sender: chrome.runtime.MessageSender
+): Promise<Record<string, unknown>> {
   try {
-    switch (request.action) {
-      case 'listNotebooks':
+    // Fail closed: require exact chrome.runtime.id match (reject missing/undefined sender.id)
+    const runtimeId = chrome.runtime?.id;
+    const extensionBaseUrl = runtimeId ? chrome.runtime.getURL('') : undefined;
+    if (!isAuthorizedRuntimeSender(sender, runtimeId)) {
+      return { success: false, error: 'Unauthorized message sender' };
+    }
+
+    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+      return { success: false, error: 'Invalid message payload' };
+    }
+
+    const msg = request as Record<string, unknown>;
+    const action = msg.action;
+    if (typeof action !== 'string') {
+      return { success: false, error: 'Missing action' };
+    }
+
+    // Gate privileged actions to extension-origin popup/options pages (never http(s) content tabs)
+    if (!isActionAllowedForSender(action, sender, runtimeId, extensionBaseUrl)) {
+      return { success: false, error: `Unauthorized action "${action}" for sender context` };
+    }
+
+    switch (action) {
+      case 'listNotebooks': {
         const notebooks = await notebookLMClient.listNotebooks();
         return { success: true, notebooks };
+      }
 
-      case 'createNotebook':
-        const notebook = await notebookLMClient.createNotebook(request.title);
+      case 'createNotebook': {
+        const title = typeof msg.title === 'string' ? msg.title.slice(0, 500) : '';
+        const notebook = await notebookLMClient.createNotebook(title);
         return { success: true, notebook };
+      }
 
-      case 'addSource':
-        const result = await notebookLMClient.addSource(request.notebookId, request.source);
-        await storage.setLastNotebook(request.notebookId);
+      case 'addSource': {
+        if (!isValidNotebookId(msg.notebookId) || !isValidSourcePayload(msg.source)) {
+          return { success: false, error: 'Invalid notebookId or source payload' };
+        }
+        const result = await notebookLMClient.addSource(msg.notebookId, msg.source);
+        await storage.setLastNotebook(msg.notebookId);
         await storage.incrementImportCount();
         return { success: true, result };
+      }
 
-      case 'addSourcesBulk':
-        const bulkResult = await notebookLMClient.addSourcesBulk(request.notebookId, request.sources);
-        await storage.setLastNotebook(request.notebookId);
-        // Increment count by number of successful sources
+      case 'addSourcesBulk': {
+        if (
+          !isValidNotebookId(msg.notebookId) ||
+          !Array.isArray(msg.sources) ||
+          msg.sources.length === 0 ||
+          msg.sources.length > 50 ||
+          !msg.sources.every(isValidSourcePayload)
+        ) {
+          return { success: false, error: 'Invalid bulk sources payload' };
+        }
+        const bulkResult = await notebookLMClient.addSourcesBulk(
+          msg.notebookId,
+          msg.sources
+        );
+        await storage.setLastNotebook(msg.notebookId);
         if (bulkResult.success) {
           for (let i = 0; i < bulkResult.total; i++) {
             await storage.incrementImportCount();
           }
         }
         return { success: bulkResult.success, result: bulkResult };
+      }
 
-      case 'bulkAddSources':
-        const bulkResults = await handleBulkImport(request.notebookId, request.sources, request.progressCallback);
+      case 'bulkAddSources': {
+        if (
+          !isValidNotebookId(msg.notebookId) ||
+          !Array.isArray(msg.sources) ||
+          msg.sources.length === 0 ||
+          msg.sources.length > 50 ||
+          !msg.sources.every(isValidSourcePayload)
+        ) {
+          return { success: false, error: 'Invalid bulk sources payload' };
+        }
+        const bulkResults = await handleBulkImport(msg.notebookId, msg.sources);
         return { success: true, results: bulkResults };
+      }
 
-      case 'getCurrentTab':
+      case 'getCurrentTab': {
         const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
         return {
           success: true,
           tab: tabs[0] ? { url: tabs[0].url, title: tabs[0].title } : null,
         };
+      }
 
-      case 'getAllTabs':
+      case 'getAllTabs': {
         const allTabs = await chrome.tabs.query({});
-        const httpTabs = allTabs.filter((tab) => tab.url?.startsWith('http'));
+        const httpTabs = allTabs.filter(
+          (tab) => typeof tab.url === 'string' && isSafeHttpUrl(tab.url)
+        );
         return {
           success: true,
           tabs: httpTabs.map((tab) => ({ url: tab.url, title: tab.title })),
         };
+      }
 
-      case 'getSettings':
+      case 'getSettings': {
         const settings = await storage.getSettings();
         return { success: true, settings };
+      }
 
-      case 'updateSettings':
-        await storage.updateSettings(request.settings);
+      case 'updateSettings': {
+        if (!msg.settings || typeof msg.settings !== 'object' || Array.isArray(msg.settings)) {
+          return { success: false, error: 'Invalid settings payload' };
+        }
+        await storage.updateSettings(msg.settings as Partial<UserSettings>);
         return { success: true };
+      }
 
-      case 'extractContent':
+      case 'extractContent': {
         const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (!activeTab || !activeTab.id) {
+        if (!activeTab || activeTab.id === undefined) {
           return { success: false, error: 'No active tab found' };
         }
-
+        const mode = msg.mode === 'full' ? 'full' : 'main';
         try {
           const response = await chrome.tabs.sendMessage(activeTab.id, {
             action: 'extractContent',
-            mode: request.mode || 'main'
+            mode,
           });
           return { success: true, extraction: response };
         } catch (error) {
           return {
             success: false,
             error: 'Could not extract content. Make sure the page is fully loaded.',
-            details: (error as Error).message
+            details: error instanceof Error ? error.message : String(error),
           };
         }
+      }
 
-      case 'extractSelection':
+      case 'extractSelection': {
         const [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (!currentTab || !currentTab.id) {
+        if (!currentTab || currentTab.id === undefined) {
           return { success: false, error: 'No active tab found' };
         }
-
         try {
           const selectionResponse = await chrome.tabs.sendMessage(currentTab.id, {
-            action: 'extractSelection'
+            action: 'extractSelection',
           });
           return { success: true, extraction: selectionResponse };
         } catch (error) {
           return {
             success: false,
             error: 'Could not extract selection',
-            details: (error as Error).message
+            details: error instanceof Error ? error.message : String(error),
           };
         }
+      }
 
-      case 'getImportCount':
+      case 'getImportCount': {
         const count = await storage.getImportCount();
         return { success: true, count };
+      }
 
-      case 'getPendingSelection':
+      case 'getPendingSelection': {
         const selectionData = await chrome.storage.session.get('pendingSelection');
         if (selectionData.pendingSelection) {
-          // Clear after reading
           await chrome.storage.session.remove('pendingSelection');
           return { success: true, selection: selectionData.pendingSelection };
         }
         return { success: false };
+      }
 
-      case 'startElementPicker':
-        // Forward to active tab's content script
+      case 'startElementPicker': {
         const [pickerTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (pickerTab && pickerTab.id) {
+        if (pickerTab && pickerTab.id !== undefined) {
           await chrome.tabs.sendMessage(pickerTab.id, { action: 'startElementPicker' });
           return { success: true };
         }
         return { success: false, error: 'No active tab found' };
+      }
 
-      case 'elementPicked':
-        // Store element extraction and reopen popup
+      case 'elementPicked': {
+        if (!msg.extraction || typeof msg.extraction !== 'object') {
+          return { success: false, error: 'Invalid extraction payload' };
+        }
         await chrome.storage.session.set({
           pendingElement: {
-            extraction: request.extraction,
-            timestamp: Date.now()
-          }
+            extraction: msg.extraction as ExtractionResult,
+            timestamp: Date.now(),
+          },
         });
-        // Reopen popup to show preview
         chrome.action.openPopup();
         return { success: true };
+      }
 
-      case 'getPendingElement':
+      case 'getPendingElement': {
         const elementData = await chrome.storage.session.get('pendingElement');
         if (elementData.pendingElement) {
-          // Clear after reading
           await chrome.storage.session.remove('pendingElement');
           return { success: true, element: elementData.pendingElement };
         }
         return { success: false };
+      }
 
-      case 'deleteNotebook':
-        try {
-          const deleted = await notebookLMClient.deleteNotebook(request.notebookId);
-          if (deleted) {
-            // Clear from recent notebooks if it was there
-            const recent = await storage.getRecentNotebooks();
-            const updatedRecent = recent.filter(id => id !== request.notebookId);
-            await chrome.storage.local.set({ recent_notebooks: updatedRecent });
-
-            // Clear as last notebook if it was the last one
-            const lastNotebook = await storage.getLastNotebook();
-            if (lastNotebook === request.notebookId) {
-              await chrome.storage.local.remove('last_notebook_id');
-            }
-          }
-          return { success: deleted };
-        } catch (error) {
-          console.error('[Background] Delete notebook error:', error);
-          return { success: false, error: (error as Error).message };
+      case 'deleteNotebook': {
+        if (!isValidNotebookId(msg.notebookId)) {
+          return { success: false, error: 'Invalid notebook ID' };
         }
+        const deleted = await notebookLMClient.deleteNotebook(msg.notebookId);
+        if (deleted) {
+          const recent = await storage.getRecentNotebooks();
+          const updatedRecent = recent.filter((id) => id !== msg.notebookId);
+          await chrome.storage.local.set({ recent_notebooks: updatedRecent });
 
-      case 'getNotebookSources':
-        const sources = await notebookLMClient.getNotebookSources(request.notebookId);
+          const lastNotebook = await storage.getLastNotebook();
+          if (lastNotebook === msg.notebookId) {
+            await chrome.storage.local.remove('last_notebook_id');
+          }
+        }
+        return { success: deleted };
+      }
+
+      case 'getNotebookSources': {
+        if (!isValidNotebookId(msg.notebookId)) {
+          return { success: false, error: 'Invalid notebook ID' };
+        }
+        const sources = await notebookLMClient.getNotebookSources(msg.notebookId);
         return { success: true, sources };
+      }
 
-      case 'pollNotebookStatus':
-        const ready = await notebookLMClient.pollNotebookStatus(request.notebookId);
+      case 'pollNotebookStatus': {
+        if (!isValidNotebookId(msg.notebookId)) {
+          return { success: false, error: 'Invalid notebook ID' };
+        }
+        const ready = await notebookLMClient.pollNotebookStatus(msg.notebookId);
         return { success: true, ready };
+      }
 
-      case 'trackImport':
-        const importResult = await trackImport(request.count || 1);
+      case 'trackImport': {
+        const count =
+          typeof msg.count === 'number' && Number.isFinite(msg.count) && msg.count > 0
+            ? Math.min(Math.floor(msg.count), 1000)
+            : 1;
+        const importResult = await trackImport(count);
         return { success: true, newMilestones: importResult.newMilestones };
+      }
 
-      case 'trackExport':
-        const exportResult = await trackExport(request.count || 1);
+      case 'trackExport': {
+        const count =
+          typeof msg.count === 'number' && Number.isFinite(msg.count) && msg.count > 0
+            ? Math.min(Math.floor(msg.count), 1000)
+            : 1;
+        const exportResult = await trackExport(count);
         return { success: true, newMilestones: exportResult.newMilestones };
+      }
 
-      case 'trackNotebookCreated':
+      case 'trackNotebookCreated': {
         const notebookResult = await trackNotebookCreated();
         return { success: true, newMilestones: notebookResult.newMilestones };
+      }
 
       default:
         return { success: false, error: 'Unknown action' };
     }
   } catch (error) {
     console.error('Message handler error:', error);
-    return { success: false, error: (error as Error).message };
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
   }
 }
 
 async function handleBulkImport(
   notebookId: string,
-  sources: Source[],
-  progressCallback?: (progress: any) => void
-): Promise<any[]> {
-  const results = [];
-  let completed = 0;
-  let failed = 0;
+  sources: Source[]
+): Promise<BulkItemResult[]> {
+  const results: BulkItemResult[] = [];
 
   for (const source of sources) {
     try {
       const result = await notebookLMClient.addSource(notebookId, source);
       results.push({ source, result, success: true });
-      completed++;
       await storage.incrementImportCount();
     } catch (error) {
-      results.push({ source, error: (error as Error).message, success: false });
-      failed++;
-    }
-
-    // Send progress update
-    if (progressCallback) {
-      progressCallback({
-        total: sources.length,
-        completed,
-        failed,
+      results.push({
+        source,
+        error: error instanceof Error ? error.message : String(error),
+        success: false,
       });
     }
 
-    // Rate limiting: wait 500ms between requests
     if (results.length < sources.length) {
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
@@ -327,40 +433,31 @@ async function handleBulkImport(
   return results;
 }
 
-// Keyboard shortcut handling
 chrome.commands.onCommand.addListener((command) => {
   if (command === '_execute_action') {
-    // Opens the popup (handled by manifest)
+    // Handled by manifest
   }
 });
 
-// Initialize account on startup
-initializeAccount(notebookLMClient);
+void initializeAccount(notebookLMClient);
 
 // Monitor iframe navigation for NotebookLM flashcard extraction
 chrome.webNavigation.onCommitted.addListener(
   async (details) => {
-    // Only process blob: URLs from NotebookLM (these are iframe embeds)
-    if (details.url.startsWith('blob:https://notebooklm.google.com')) {
+    if (details.url.startsWith('blob:https://notebooklm.google.com/')) {
       try {
-        console.log('[Background] Detected NotebookLM iframe, injecting flashcard extractor');
-
         await chrome.scripting.executeScript({
           target: { tabId: details.tabId, frameIds: [details.frameId] },
           func: () => {
-            // Extract flashcard data from NotebookLM's app-root element
             const appRoot = document.body.querySelector('app-root');
             const dataAttr = appRoot?.getAttribute('data-app-data');
-
             if (dataAttr) {
-              console.log('[IFrame] Found flashcard data, sending to parent');
-              // Send data to parent frame via postMessage
               window.parent.postMessage(
                 {
                   type: 'NOTEBOOKLM_FLASHCARD_DATA',
                   data: dataAttr,
                 },
-                '*'
+                'https://notebooklm.google.com'
               );
             }
           },
@@ -370,7 +467,5 @@ chrome.webNavigation.onCommitted.addListener(
       }
     }
   },
-  { url: [{ hostContains: 'notebooklm.google.com' }] }
+  { url: [{ hostEquals: 'notebooklm.google.com' }] }
 );
-
-console.log('[Background] NotebookLM Web Importer loaded');

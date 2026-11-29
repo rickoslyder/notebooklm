@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Book, Settings as SettingsIcon, Plus, Loader2, X, FileText, MousePointer, Grid3x3 as AdvancedIcon, Search, Trash2, ExternalLink } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Alert } from '../components/ui/Alert';
@@ -14,6 +14,7 @@ import { MilestoneToastContainer } from '../components/MilestoneToast';
 import type { Notebook, Source, ImportStatus, ExtractionResult, Milestone } from '../types';
 import type { BulkImportItem } from '../lib/bulkImport';
 import { isYouTubeURL, parseURLList } from '../lib/utils';
+import { isValidNotebookId } from '../lib/security';
 
 interface StatusMessage {
   type: 'success' | 'error' | 'info';
@@ -59,17 +60,48 @@ export const App: React.FC = () => {
 
   // Milestone states
   const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const mountedRef = useRef(true);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const openNotebookTab = (notebookId: string) => {
+    if (!isValidNotebookId(notebookId)) {
+      return;
+    }
+    chrome.tabs.create({
+      url: `https://notebooklm.google.com/notebook/${encodeURIComponent(notebookId)}`,
+    });
+  };
+
+  const sleepCancellable = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (pollTimerRef.current === timer) {
+          pollTimerRef.current = null;
+        }
+        resolve();
+      }, ms);
+      pollTimerRef.current = timer;
+    });
 
   useEffect(() => {
-    loadNotebooks();
-    loadCurrentPage();
-    checkForPendingContent();
+    mountedRef.current = true;
+    void loadNotebooks();
+    void loadCurrentPage();
+    void checkForPendingContent();
+    return () => {
+      mountedRef.current = false;
+      if (pollTimerRef.current !== null) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
   }, []);
 
   const checkForPendingContent = async () => {
     // Check for pending selection from context menu
     try {
       const selectionResponse = await chrome.runtime.sendMessage({ action: 'getPendingSelection' });
+      if (!mountedRef.current) return;
       if (selectionResponse.success && selectionResponse.selection) {
         const { text, url, title } = selectionResponse.selection;
         const extraction: ExtractionResult = {
@@ -94,6 +126,7 @@ export const App: React.FC = () => {
     // Check for pending element from picker
     try {
       const elementResponse = await chrome.runtime.sendMessage({ action: 'getPendingElement' });
+      if (!mountedRef.current) return;
       if (elementResponse.success && elementResponse.element) {
         setExtraction(elementResponse.element.extraction);
         setShowPreview(true);
@@ -107,6 +140,7 @@ export const App: React.FC = () => {
   const loadNotebooks = async () => {
     try {
       const response = await chrome.runtime.sendMessage({ action: 'listNotebooks' });
+      if (!mountedRef.current) return;
       if (response.success) {
         setNotebooks(response.notebooks);
         if (response.notebooks.length > 0 && !selectedNotebook) {
@@ -119,6 +153,7 @@ export const App: React.FC = () => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({
         type: 'error',
         message: (error as Error).message,
@@ -129,6 +164,7 @@ export const App: React.FC = () => {
   const loadCurrentPage = async () => {
     try {
       const response = await chrome.runtime.sendMessage({ action: 'getCurrentTab' });
+      if (!mountedRef.current) return;
       if (response.success && response.tab) {
         setCurrentPage(response.tab);
         setCustomURL(response.tab.url);
@@ -173,6 +209,7 @@ export const App: React.FC = () => {
         notebookId: selectedNotebook,
         source,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         // Track import
@@ -180,6 +217,7 @@ export const App: React.FC = () => {
           action: 'trackImport',
           count: 1,
         });
+        if (!mountedRef.current) return;
         if (trackResponse.newMilestones) {
           showMilestoneNotifications(trackResponse.newMilestones);
         }
@@ -189,20 +227,19 @@ export const App: React.FC = () => {
           message: 'Page added successfully!',
           action: {
             label: 'Open Notebook',
-            onClick: () => {
-              chrome.tabs.create({
-                url: `https://notebooklm.google.com/notebook/${selectedNotebook}`,
-              });
-            },
+            onClick: () => openNotebookTab(selectedNotebook),
           },
         });
       } else {
         setStatus({ type: 'error', message: response.error || 'Failed to add page' });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({ type: 'error', message: (error as Error).message });
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -244,6 +281,7 @@ export const App: React.FC = () => {
         notebookId: selectedNotebook,
         source,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         // Track import
@@ -251,6 +289,7 @@ export const App: React.FC = () => {
           action: 'trackImport',
           count: 1,
         });
+        if (!mountedRef.current) return;
         if (trackResponse.newMilestones) {
           showMilestoneNotifications(trackResponse.newMilestones);
         }
@@ -260,11 +299,7 @@ export const App: React.FC = () => {
           message: 'Added successfully!',
           action: {
             label: 'Open Notebook',
-            onClick: () => {
-              chrome.tabs.create({
-                url: `https://notebooklm.google.com/notebook/${selectedNotebook}`,
-              });
-            },
+            onClick: () => openNotebookTab(selectedNotebook),
           },
         });
 
@@ -275,9 +310,12 @@ export const App: React.FC = () => {
         setStatus({ type: 'error', message: response.error || 'Failed to add' });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({ type: 'error', message: (error as Error).message });
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -320,6 +358,7 @@ export const App: React.FC = () => {
         notebookId: selectedNotebook,
         sources,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         // Mark all as success
@@ -339,13 +378,15 @@ export const App: React.FC = () => {
         let attempts = 0;
         const maxAttempts = 60; // 60 seconds max
 
-        while (!ready && attempts < maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+        while (!ready && attempts < maxAttempts && mountedRef.current) {
+          await sleepCancellable(1000);
+          if (!mountedRef.current) return;
 
           const pollResponse = await chrome.runtime.sendMessage({
             action: 'pollNotebookStatus',
             notebookId: selectedNotebook,
           });
+          if (!mountedRef.current) return;
 
           if (pollResponse.success && pollResponse.ready) {
             ready = true;
@@ -354,6 +395,7 @@ export const App: React.FC = () => {
           attempts++;
         }
 
+        if (!mountedRef.current) return;
         setBulkImporting(false);
 
         // Track bulk import
@@ -361,6 +403,7 @@ export const App: React.FC = () => {
           action: 'trackImport',
           count: sources.length,
         });
+        if (!mountedRef.current) return;
         if (trackResponse.newMilestones) {
           showMilestoneNotifications(trackResponse.newMilestones);
         }
@@ -370,11 +413,7 @@ export const App: React.FC = () => {
           message: `Successfully added ${sources.length} sources to notebook!`,
           action: {
             label: 'Open Notebook',
-            onClick: () => {
-              chrome.tabs.create({
-                url: `https://notebooklm.google.com/notebook/${selectedNotebook}`,
-              });
-            },
+            onClick: () => openNotebookTab(selectedNotebook),
           },
         });
       } else {
@@ -393,6 +432,7 @@ export const App: React.FC = () => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       // Mark all as failed
       const failedProgress = progress.map(p => ({
         ...p,
@@ -419,26 +459,32 @@ export const App: React.FC = () => {
         action: 'createNotebook',
         title,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         // Track notebook creation
         const trackResponse = await chrome.runtime.sendMessage({
           action: 'trackNotebookCreated',
         });
+        if (!mountedRef.current) return;
         if (trackResponse.newMilestones) {
           showMilestoneNotifications(trackResponse.newMilestones);
         }
 
         setStatus({ type: 'success', message: 'Notebook created!' });
         await loadNotebooks();
+        if (!mountedRef.current) return;
         setSelectedNotebook(response.notebook.id);
       } else {
         setStatus({ type: 'error', message: response.error || 'Failed to create notebook' });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({ type: 'error', message: (error as Error).message });
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -456,6 +502,7 @@ export const App: React.FC = () => {
         action: 'extractContent',
         mode: 'main',
       });
+      if (!mountedRef.current) return;
 
       if (response.success && response.extraction) {
         setExtraction(response.extraction);
@@ -467,12 +514,15 @@ export const App: React.FC = () => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({
         type: 'error',
         message: 'Could not extract content. Make sure the page is fully loaded.',
       });
     } finally {
-      setExtracting(false);
+      if (mountedRef.current) {
+        setExtracting(false);
+      }
     }
   };
 
@@ -485,8 +535,10 @@ export const App: React.FC = () => {
     try {
       // Close popup and start element picker
       await chrome.runtime.sendMessage({ action: 'startElementPicker' });
+      if (!mountedRef.current) return;
       window.close();
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({
         type: 'error',
         message: 'Failed to start element picker',
@@ -512,6 +564,7 @@ export const App: React.FC = () => {
         notebookId: selectedNotebook,
         source,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         // Track import
@@ -519,6 +572,7 @@ export const App: React.FC = () => {
           action: 'trackImport',
           count: 1,
         });
+        if (!mountedRef.current) return;
         if (trackResponse.newMilestones) {
           showMilestoneNotifications(trackResponse.newMilestones);
         }
@@ -528,11 +582,7 @@ export const App: React.FC = () => {
           message: 'Content added successfully!',
           action: {
             label: 'Open Notebook',
-            onClick: () => {
-              chrome.tabs.create({
-                url: `https://notebooklm.google.com/notebook/${selectedNotebook}`,
-              });
-            },
+            onClick: () => openNotebookTab(selectedNotebook),
           },
         });
         setShowPreview(false);
@@ -544,9 +594,12 @@ export const App: React.FC = () => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({ type: 'error', message: (error as Error).message });
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -586,10 +639,12 @@ export const App: React.FC = () => {
           action: 'createNotebook',
           title,
         });
+        if (!mountedRef.current) return;
 
         if (createResponse.success) {
           targetNotebookId = createResponse.notebook.id;
           await loadNotebooks(); // Refresh notebook list
+          if (!mountedRef.current) return;
           setSelectedNotebook(targetNotebookId);
         } else {
           throw new Error('Failed to create notebook');
@@ -617,6 +672,7 @@ export const App: React.FC = () => {
         notebookId: targetNotebookId,
         sources,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         // Mark all as success
@@ -636,13 +692,15 @@ export const App: React.FC = () => {
         let attempts = 0;
         const maxAttempts = 60; // 60 seconds max
 
-        while (!ready && attempts < maxAttempts) {
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+        while (!ready && attempts < maxAttempts && mountedRef.current) {
+          await sleepCancellable(1000);
+          if (!mountedRef.current) return;
 
           const pollResponse = await chrome.runtime.sendMessage({
             action: 'pollNotebookStatus',
             notebookId: targetNotebookId,
           });
+          if (!mountedRef.current) return;
 
           if (pollResponse.success && pollResponse.ready) {
             ready = true;
@@ -651,6 +709,7 @@ export const App: React.FC = () => {
           attempts++;
         }
 
+        if (!mountedRef.current) return;
         setBulkImporting(false);
 
         // Track bulk import
@@ -658,6 +717,7 @@ export const App: React.FC = () => {
           action: 'trackImport',
           count: sources.length,
         });
+        if (!mountedRef.current) return;
         if (trackResponse.newMilestones) {
           showMilestoneNotifications(trackResponse.newMilestones);
         }
@@ -667,11 +727,7 @@ export const App: React.FC = () => {
           message: `Successfully added ${sources.length} sources to notebook!`,
           action: {
             label: 'Open Notebook',
-            onClick: () => {
-              chrome.tabs.create({
-                url: `https://notebooklm.google.com/notebook/${targetNotebookId}`,
-              });
-            },
+            onClick: () => openNotebookTab(targetNotebookId),
           },
         });
       } else {
@@ -690,6 +746,7 @@ export const App: React.FC = () => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       // Mark all as failed
       const failedProgress = progress.map(p => ({
         ...p,
@@ -719,6 +776,7 @@ export const App: React.FC = () => {
         action: 'deleteNotebook',
         notebookId,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         setStatus({
@@ -728,6 +786,7 @@ export const App: React.FC = () => {
 
         // Reload notebooks
         await loadNotebooks();
+        if (!mountedRef.current) return;
 
         // Clear selection if deleted notebook was selected
         if (selectedNotebook === notebookId) {
@@ -740,12 +799,15 @@ export const App: React.FC = () => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({
         type: 'error',
         message: (error as Error).message,
       });
     } finally {
-      setDeletingNotebook(false);
+      if (mountedRef.current) {
+        setDeletingNotebook(false);
+      }
     }
   };
 
@@ -852,11 +914,7 @@ export const App: React.FC = () => {
                 {selectedNotebook && (
                   <>
                     <button
-                      onClick={() => {
-                        chrome.tabs.create({
-                          url: `https://notebooklm.google.com/notebook/${selectedNotebook}`,
-                        });
-                      }}
+                      onClick={() => openNotebookTab(selectedNotebook)}
                       className="flex-shrink-0 p-2 text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
                       title="Open notebook"
                     >
@@ -934,7 +992,12 @@ export const App: React.FC = () => {
                 { value: 'YOUTUBE', label: 'YouTube' },
               ]}
               value={sourceType}
-              onChange={(e) => setSourceType(e.target.value as any)}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (value === 'URL' || value === 'TEXT' || value === 'YOUTUBE') {
+                  setSourceType(value);
+                }
+              }}
               className="mb-4"
             />
 

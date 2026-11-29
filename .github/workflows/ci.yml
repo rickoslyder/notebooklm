@@ -1,0 +1,109 @@
+name: CI — Build, Tests, Ratchets & Formal Verification
+
+on:
+  push:
+    branches: ["main", "hardening/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  node-and-ratchets:
+    name: MCP + Extension (Typecheck, Test, Build) & Architecture Ratchets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            mcp/package-lock.json
+            extension/package-lock.json
+
+      - name: Install & verify MCP server
+        working-directory: mcp
+        run: |
+          npm ci
+          npm run type-check
+          npm test
+          npm run build
+
+      - name: Install & verify Chrome extension
+        working-directory: extension
+        run: |
+          npm ci
+          npm run type-check
+          npm test
+          npm run build
+
+      - name: Check Lean table export sync (zero drift)
+        run: node scripts/export_state_tables.mjs --check
+
+      - name: Run AST & lexical architecture ratchets + self-tests
+        run: |
+          node scripts/check_architecture_ratchets.mjs
+          node --test scripts/check_architecture_ratchets.test.mjs
+
+  lean-verification:
+    name: Lean 4.16.0 Formal Proofs & Kernel AxiomAudit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify live table export matches Generated.lean
+        run: node scripts/export_state_tables.mjs --check
+
+      - name: Cache ~/.elan Lean 4.16.0 toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: ${{ runner.os }}-elan-${{ hashFiles('formal/lean/lean-toolchain') }}
+
+      - name: Install Lean 4.16.0 via elan (if absent)
+        run: |
+          if [ ! -x "$HOME/.elan/bin/lake" ]; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --default-toolchain leanprover/lean4:v4.16.0
+          fi
+
+      - name: Build Lean proofs & run AxiomAudit
+        working-directory: formal/lean
+        run: |
+          "$HOME/.elan/bin/lake" build
+          "$HOME/.elan/bin/lake" env lean AxiomAudit.lean
+
+  tla-verification:
+    name: TLA+ v1.7.4 Model Checking (Fixed + Buggy Controls)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache ~/.local/share/tla (tla2tools-v1.7.4.jar)
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/tla
+          key: ${{ runner.os }}-tla-v1.7.4-936a262061c91469
+
+      - name: Download & SHA256-verify immutable tla2tools-v1.7.4.jar
+        run: |
+          mkdir -p "$HOME/.local/share/tla"
+          JAR="$HOME/.local/share/tla/tla2tools-v1.7.4.jar"
+          if [ ! -f "$JAR" ]; then
+            curl -fsSL "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar" -o "$JAR"
+          fi
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $JAR" | sha256sum -c -
+
+      - name: Run TLA+ verification suite (-coverage 1, 0 dead actions)
+        run: python3 scripts/run_tla.py

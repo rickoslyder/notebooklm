@@ -2,6 +2,8 @@
 // Smart content extraction for popular AI platforms and Notion
 // Enhanced with canvas support and better selectors
 
+import { isHostExactOrSubdomain } from './security';
+
 export interface Parser {
   name: string;
   icon?: string;
@@ -19,7 +21,7 @@ const notionParser: Parser = {
   icon: '📝',
   description: 'Notion page content',
   test: (url: URL) => {
-    return url.hostname.endsWith('notion.so') || url.hostname.endsWith('notion.site');
+    return isHostExactOrSubdomain(url.hostname, ['notion.so', 'notion.site']);
   },
   parse: (doc: Document) => {
     // Try to find the main Notion content frame
@@ -386,12 +388,27 @@ export const parsers: Parser[] = [
   perplexityParser
 ];
 
+function parseHttpUrl(urlString: string): URL | null {
+  try {
+    const url = new URL(urlString);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+      return null;
+    }
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Detect if current URL matches any parser and extract content
  */
 export function detectAndParse(urlString: string, doc: Document): { parser: Parser; content: string } | null {
   try {
-    const url = new URL(urlString);
+    const url = parseHttpUrl(urlString);
+    if (!url) {
+      return null;
+    }
 
     // Find matching parser
     const parser = parsers.find(p => p.test(url));
@@ -416,24 +433,18 @@ export function detectAndParse(urlString: string, doc: Document): { parser: Pars
  * Check if URL matches any parser
  */
 export function hasParser(urlString: string): boolean {
-  try {
-    const url = new URL(urlString);
-    return parsers.some(p => p.test(url));
-  } catch {
-    return false;
-  }
+  const url = parseHttpUrl(urlString);
+  if (!url) return false;
+  return parsers.some(p => p.test(url));
 }
 
 /**
  * Get parser info for URL
  */
 export function getParserInfo(urlString: string): Parser | null {
-  try {
-    const url = new URL(urlString);
-    return parsers.find(p => p.test(url)) || null;
-  } catch {
-    return null;
-  }
+  const url = parseHttpUrl(urlString);
+  if (!url) return null;
+  return parsers.find(p => p.test(url)) || null;
 }
 
 /**

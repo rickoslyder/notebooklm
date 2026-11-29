@@ -60,10 +60,11 @@ export class ClaudePlatform extends BasePlatform {
 
       // Create button if it doesn't exist
       if (!this.button) {
-        this.button = new NotebookLMButton({
+        this.buttonComponent = new NotebookLMButton({
           className: 'inline-flex items-center justify-center relative shrink-0 ring-offset-2 ring-offset-bg-300 ring-accent-main-100 focus-visible:outline-none focus-visible:ring-1 disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none disabled:drop-shadow-none text-text-200 border-border-300 transition-colors font-styrene active:bg-bg-400 hover:bg-bg-500/40 hover:border-border-400 h-9 w-9 rounded-md border',
           onClick: () => this.handleButtonClick(),
-        }).getElement();
+        });
+        this.button = this.buttonComponent.getElement();
 
         // Create dropdown
         this.dropdown = new NotebookDropdown({

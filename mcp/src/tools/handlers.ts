@@ -4,11 +4,18 @@
  * Implements the logic for all MCP tools.
  */
 
+import os from "node:os";
+import envPaths from "env-paths";
 import { SessionManager } from "../session/session-manager.js";
 import { AuthManager } from "../auth/auth-manager.js";
 import { NotebookLibrary } from "../library/notebook-library.js";
-import type { AddNotebookInput, UpdateNotebookInput } from "../library/types.js";
-import { CONFIG, applyBrowserOptions, type BrowserOptions } from "../config.js";
+import type {
+  AddNotebookInput,
+  LibraryStats,
+  NotebookEntry,
+  UpdateNotebookInput,
+} from "../library/types.js";
+import { applyBrowserOptions, CONFIG, type BrowserOptions } from "../config.js";
 import { log } from "../utils/logger.js";
 import type {
   AskQuestionResult,
@@ -17,6 +24,18 @@ import type {
 } from "../types.js";
 import { RateLimitError } from "../errors.js";
 import { CleanupManager } from "../utils/cleanup-manager.js";
+import {
+  isValidEntityId,
+  isValidNotebookId,
+  SECURITY_LIMITS,
+  validateUrlForProfile,
+} from "../core/security-policy.js";
+import {
+  atomicWriteFile,
+  resolveConfinedExportPathSync,
+} from "../primitives/fs-safe.js";
+import { safePageFetch } from "../primitives/http-safe.js";
+import { sanitizeErrorMessage } from "../primitives/redact.js";
 
 const FOLLOW_UP_REMINDER =
   "\n\nEXTREMELY IMPORTANT: Is that ALL you need to know? You can always ask another question using the same session ID! Think about it carefully: before you reply to the user, review their original request and this answer. If anything is still unclear or missing, ask me another question first.";
@@ -28,11 +47,45 @@ export class ToolHandlers {
   private sessionManager: SessionManager;
   private authManager: AuthManager;
   private library: NotebookLibrary;
+  private fetchImpl?: typeof fetch;
 
-  constructor(sessionManager: SessionManager, authManager: AuthManager, library: NotebookLibrary) {
+  constructor(
+    sessionManager: SessionManager,
+    authManager: AuthManager,
+    library: NotebookLibrary,
+    options?: { readonly fetchImpl?: typeof fetch }
+  ) {
     this.sessionManager = sessionManager;
     this.authManager = authManager;
     this.library = library;
+    this.fetchImpl = options?.fetchImpl;
+  }
+
+  private buildNotebookUrl(notebookId: string): string {
+    if (!isValidNotebookId(notebookId)) {
+      throw new Error("Invalid notebook ID");
+    }
+    return `https://notebooklm.google.com/notebook/${encodeURIComponent(notebookId)}`;
+  }
+
+  private resolveShowBrowserOverride(
+    browserOptions?: BrowserOptions,
+    showBrowser?: boolean
+  ): boolean | undefined {
+    if (showBrowser !== undefined) {
+      return showBrowser;
+    }
+    if (browserOptions?.show !== undefined) {
+      return browserOptions.show;
+    }
+    if (browserOptions?.headless !== undefined) {
+      return !browserOptions.headless;
+    }
+    return undefined;
+  }
+
+  private formatError(error: unknown): string {
+    return sanitizeErrorMessage(error, os.homedir());
   }
 
   /**
@@ -90,29 +143,15 @@ export class ToolHandlers {
       // Progress: Getting or creating session
       await sendProgress?.("Getting or creating browser session...", 1, 5);
 
-      // Apply browser options temporarily
-      const originalConfig = { ...CONFIG };
-      const effectiveConfig = applyBrowserOptions(browser_options, show_browser);
-      Object.assign(CONFIG, effectiveConfig);
+      const overrideHeadless = this.resolveShowBrowserOverride(browser_options, show_browser);
 
-      // Calculate overrideHeadless parameter for session manager
-      // show_browser takes precedence over browser_options.headless
-      let overrideHeadless: boolean | undefined = undefined;
-      if (show_browser !== undefined) {
-        overrideHeadless = show_browser;
-      } else if (browser_options?.show !== undefined) {
-        overrideHeadless = browser_options.show;
-      } else if (browser_options?.headless !== undefined) {
-        overrideHeadless = !browser_options.headless;
-      }
-
-      try {
-        // Get or create session (with headless override to handle mode changes)
-        const session = await this.sessionManager.getOrCreateSession(
-          session_id,
-          resolvedNotebookUrl,
-          overrideHeadless
-        );
+      // Get or create session (with headless & browser_options applied per-session without mutating global CONFIG)
+      const session = await this.sessionManager.getOrCreateSession(
+        session_id,
+        resolvedNotebookUrl,
+        overrideHeadless,
+        browser_options
+      );
 
       // Progress: Asking question
       await sendProgress?.("Asking question to NotebookLM...", 2, 5);
@@ -137,21 +176,16 @@ export class ToolHandlers {
         },
       };
 
-        // Progress: Complete
-        await sendProgress?.("Question answered successfully!", 5, 5);
+      // Progress: Complete
+      await sendProgress?.("Question answered successfully!", 5, 5);
 
-        log.success(`✅ [TOOL] ask_question completed successfully`);
-        return {
-          success: true,
-          data: result,
-        };
-      } finally {
-        // Restore original CONFIG
-        Object.assign(CONFIG, originalConfig);
-      }
+      log.success(`✅ [TOOL] ask_question completed successfully`);
+      return {
+        success: true,
+        data: result,
+      };
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
 
       // Special handling for rate limit errors
       if (error instanceof RateLimitError || errorMessage.toLowerCase().includes("rate limit")) {
@@ -228,8 +262,7 @@ export class ToolHandlers {
         data: result,
       };
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] list_sessions failed: ${errorMessage}`);
       return {
         success: false,
@@ -270,8 +303,7 @@ export class ToolHandlers {
         };
       }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] close_session failed: ${errorMessage}`);
       return {
         success: false,
@@ -314,8 +346,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] reset_session failed: ${errorMessage}`);
       return {
         success: false,
@@ -377,8 +408,7 @@ export class ToolHandlers {
         data: result,
       };
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] get_health failed: ${errorMessage}`);
       return {
         success: false,
@@ -418,11 +448,7 @@ export class ToolHandlers {
     }
 
     const startTime = Date.now();
-
-    // Apply browser options temporarily
-    const originalConfig = { ...CONFIG };
-    const effectiveConfig = applyBrowserOptions(browser_options, show_browser);
-    Object.assign(CONFIG, effectiveConfig);
+    const overrideShowBrowser = this.resolveShowBrowserOverride(browser_options, show_browser);
 
     try {
       // Progress: Starting
@@ -433,8 +459,13 @@ export class ToolHandlers {
       // Progress: Opening browser
       await sendProgress?.("Opening browser window...", 2, 10);
 
-      // Perform setup with progress updates (uses CONFIG internally)
-      const success = await this.authManager.performSetup(sendProgress);
+      // Perform setup with progress updates (no global CONFIG mutation)
+      const effectiveConfig = applyBrowserOptions(browser_options, show_browser);
+      const success = await this.authManager.performSetup(
+        sendProgress,
+        overrideShowBrowser,
+        effectiveConfig
+      );
 
       const durationSeconds = (Date.now() - startTime) / 1000;
 
@@ -460,17 +491,13 @@ export class ToolHandlers {
         };
       }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       const durationSeconds = (Date.now() - startTime) / 1000;
       log.error(`❌ [TOOL] setup_auth failed: ${errorMessage} (${durationSeconds.toFixed(1)}s)`);
       return {
         success: false,
         error: errorMessage,
       };
-    } finally {
-      // Restore original CONFIG
-      Object.assign(CONFIG, originalConfig);
     }
   }
 
@@ -507,17 +534,13 @@ export class ToolHandlers {
     }
 
     const startTime = Date.now();
-
-    // Apply browser options temporarily
-    const originalConfig = { ...CONFIG };
-    const effectiveConfig = applyBrowserOptions(browser_options, show_browser);
-    Object.assign(CONFIG, effectiveConfig);
+    const overrideShowBrowser = this.resolveShowBrowserOverride(browser_options, show_browser);
 
     try {
-      // 1. Close all active sessions
+      // 1. Close all active sessions (keep SessionManager reusable)
       await sendProgress?.("Closing all active sessions...", 1, 12);
       log.info("  🛑 Closing all sessions...");
-      await this.sessionManager.closeAllSessions();
+      await this.sessionManager.closeAllSessions({ shutdown: false });
       log.success("  ✅ All sessions closed");
 
       // 2. Clear all auth data
@@ -529,7 +552,12 @@ export class ToolHandlers {
       // 3. Perform fresh setup
       await sendProgress?.("Starting fresh authentication...", 3, 12);
       log.info("  🌐 Starting fresh authentication setup...");
-      const success = await this.authManager.performSetup(sendProgress);
+      const effectiveConfig = applyBrowserOptions(browser_options, show_browser);
+      const success = await this.authManager.performSetup(
+        sendProgress,
+        overrideShowBrowser,
+        effectiveConfig
+      );
 
       const durationSeconds = (Date.now() - startTime) / 1000;
 
@@ -554,7 +582,7 @@ export class ToolHandlers {
         };
       }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       const durationSeconds = (Date.now() - startTime) / 1000;
       log.error(
         `❌ [TOOL] re_auth failed: ${errorMessage} (${durationSeconds.toFixed(1)}s)`
@@ -563,16 +591,13 @@ export class ToolHandlers {
         success: false,
         error: errorMessage,
       };
-    } finally {
-      // Restore original CONFIG
-      Object.assign(CONFIG, originalConfig);
     }
   }
 
   /**
    * Handle add_notebook tool
    */
-  async handleAddNotebook(args: AddNotebookInput): Promise<ToolResult<{ notebook: any }>> {
+  async handleAddNotebook(args: AddNotebookInput): Promise<ToolResult<{ notebook: NotebookEntry }>> {
     log.info(`🔧 [TOOL] add_notebook called`);
     log.info(`  Name: ${args.name}`);
 
@@ -584,7 +609,7 @@ export class ToolHandlers {
         data: { notebook },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] add_notebook failed: ${errorMessage}`);
       return {
         success: false,
@@ -596,7 +621,7 @@ export class ToolHandlers {
   /**
    * Handle list_notebooks tool
    */
-  async handleListNotebooks(): Promise<ToolResult<{ notebooks: any[] }>> {
+  async handleListNotebooks(): Promise<ToolResult<{ notebooks: NotebookEntry[] }>> {
     log.info(`🔧 [TOOL] list_notebooks called`);
 
     try {
@@ -607,7 +632,7 @@ export class ToolHandlers {
         data: { notebooks },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] list_notebooks failed: ${errorMessage}`);
       return {
         success: false,
@@ -619,7 +644,7 @@ export class ToolHandlers {
   /**
    * Handle get_notebook tool
    */
-  async handleGetNotebook(args: { id: string }): Promise<ToolResult<{ notebook: any }>> {
+  async handleGetNotebook(args: { id: string }): Promise<ToolResult<{ notebook: NotebookEntry }>> {
     log.info(`🔧 [TOOL] get_notebook called`);
     log.info(`  ID: ${args.id}`);
 
@@ -639,7 +664,7 @@ export class ToolHandlers {
         data: { notebook },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] get_notebook failed: ${errorMessage}`);
       return {
         success: false,
@@ -651,7 +676,7 @@ export class ToolHandlers {
   /**
    * Handle select_notebook tool
    */
-  async handleSelectNotebook(args: { id: string }): Promise<ToolResult<{ notebook: any }>> {
+  async handleSelectNotebook(args: { id: string }): Promise<ToolResult<{ notebook: NotebookEntry }>> {
     log.info(`🔧 [TOOL] select_notebook called`);
     log.info(`  ID: ${args.id}`);
 
@@ -663,7 +688,7 @@ export class ToolHandlers {
         data: { notebook },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] select_notebook failed: ${errorMessage}`);
       return {
         success: false,
@@ -675,7 +700,7 @@ export class ToolHandlers {
   /**
    * Handle update_notebook tool
    */
-  async handleUpdateNotebook(args: UpdateNotebookInput): Promise<ToolResult<{ notebook: any }>> {
+  async handleUpdateNotebook(args: UpdateNotebookInput): Promise<ToolResult<{ notebook: NotebookEntry }>> {
     log.info(`🔧 [TOOL] update_notebook called`);
     log.info(`  ID: ${args.id}`);
 
@@ -687,7 +712,7 @@ export class ToolHandlers {
         data: { notebook },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] update_notebook failed: ${errorMessage}`);
       return {
         success: false,
@@ -731,7 +756,7 @@ export class ToolHandlers {
         };
       }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] remove_notebook failed: ${errorMessage}`);
       return {
         success: false,
@@ -743,7 +768,7 @@ export class ToolHandlers {
   /**
    * Handle search_notebooks tool
    */
-  async handleSearchNotebooks(args: { query: string }): Promise<ToolResult<{ notebooks: any[] }>> {
+  async handleSearchNotebooks(args: { query: string }): Promise<ToolResult<{ notebooks: NotebookEntry[] }>> {
     log.info(`🔧 [TOOL] search_notebooks called`);
     log.info(`  Query: "${args.query}"`);
 
@@ -755,7 +780,7 @@ export class ToolHandlers {
         data: { notebooks },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] search_notebooks failed: ${errorMessage}`);
       return {
         success: false,
@@ -767,7 +792,7 @@ export class ToolHandlers {
   /**
    * Handle get_library_stats tool
    */
-  async handleGetLibraryStats(): Promise<ToolResult<any>> {
+  async handleGetLibraryStats(): Promise<ToolResult<LibraryStats>> {
     log.info(`🔧 [TOOL] get_library_stats called`);
 
     try {
@@ -778,7 +803,7 @@ export class ToolHandlers {
         data: stats,
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] get_library_stats failed: ${errorMessage}`);
       return {
         success: false,
@@ -817,7 +842,14 @@ export class ToolHandlers {
     log.info(`  Confirm: ${confirm}`);
     log.info(`  Preserve Library: ${preserve_library}`);
 
-    const cleanupManager = new CleanupManager();
+    const defaultCurrentPaths = envPaths("notebooklm-mcp", { suffix: "" });
+    const cleanupManager = new CleanupManager({
+      currentPaths: {
+        ...defaultCurrentPaths,
+        data: CONFIG.dataDir,
+        config: CONFIG.configDir,
+      },
+    });
 
     try {
       // Always run in deep mode
@@ -872,7 +904,7 @@ export class ToolHandlers {
         };
       }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] cleanup_data failed: ${errorMessage}`);
       return {
         success: false,
@@ -962,7 +994,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] create_notebook failed: ${errorMessage}`);
       return {
         success: false,
@@ -992,19 +1024,29 @@ export class ToolHandlers {
     log.info(`  Type: ${type}`);
 
     // Validate input
-    if (type === "URL" && !url) {
-      return { success: false, error: "URL is required for URL source type" };
+    if (type === "URL") {
+      if (!url) return { success: false, error: "URL is required for URL source type" };
+      const check = validateUrlForProfile(url, "public_http_or_https");
+      if (!check.ok) return { success: false, error: check.error || "Invalid URL" };
     }
-    if (type === "YOUTUBE" && !url) {
-      return { success: false, error: "URL is required for YOUTUBE source type" };
+    if (type === "YOUTUBE") {
+      if (!url) return { success: false, error: "URL is required for YOUTUBE source type" };
+      const check = validateUrlForProfile(url, "youtube");
+      if (!check.ok) return { success: false, error: check.error || "Invalid YouTube URL" };
     }
-    if (type === "TEXT" && !content) {
-      return { success: false, error: "Content is required for TEXT source type" };
+    if (type === "TEXT") {
+      if (!content) return { success: false, error: "Content is required for TEXT source type" };
+      if (content.length > SECURITY_LIMITS.maxTextSourceChars) {
+        return {
+          success: false,
+          error: `Text content exceeds maximum length (${SECURITY_LIMITS.maxTextSourceChars} chars)`,
+        };
+      }
     }
 
     try {
       // Navigate to the notebook page
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -1016,23 +1058,16 @@ export class ToolHandlers {
 
       // Wait for notebook to load
       await page.waitForLoadState("domcontentloaded");
-      await page.waitForTimeout(3000); // Give UI time to render
-
-      // Take screenshot to see the notebook page
-      await page.screenshot({ path: '/tmp/notebooklm-notebook-page.png' });
-      log.info(`  📸 Screenshot saved to /tmp/notebooklm-notebook-page.png`);
+      await page.waitForTimeout(3000);
 
       // Check if "Add sources" dialog is already open (common for new notebooks)
-      // Use text selector which works on any element type
       const websiteElement = page.locator('text=Website').first();
       const dialogAlreadyOpen = await websiteElement.isVisible({ timeout: 2000 }).catch(() => false);
       log.info(`  📋 Dialog already open: ${dialogAlreadyOpen}`);
 
       if (!dialogAlreadyOpen) {
-        // Dialog not open - first try to navigate to Sources tab
         log.info(`  🖱️ Looking for Sources tab...`);
 
-        // Try to click Sources tab first (needed when on Chat view with existing sources)
         const sourcesTabSelectors = [
           'text=Sources',
           '[role="tab"]:has-text("Sources")',
@@ -1048,12 +1083,11 @@ export class ToolHandlers {
               log.info(`  ✅ Clicked Sources tab`);
               break;
             }
-          } catch (e) {
+          } catch {
             // Continue trying other selectors
           }
         }
 
-        // Now look for "Add source" button
         log.info(`  🖱️ Looking for Add source button...`);
 
         const addSourceSelectors = [
@@ -1063,7 +1097,7 @@ export class ToolHandlers {
           'button:has-text("Add sources")',
           'text=Add source',
           '[data-tooltip*="Add source"]',
-          'button[aria-label*="Add"]',  // Generic add button in sources panel
+          'button[aria-label*="Add"]',
         ];
 
         let addButton = null;
@@ -1075,13 +1109,12 @@ export class ToolHandlers {
               log.info(`  ✅ Found add button with selector: ${selector}`);
               break;
             }
-          } catch (e) {
+          } catch {
             // Continue trying other selectors
           }
         }
 
         if (!addButton) {
-          // Try clicking + icon button that might be in the sources panel
           const plusButton = page.locator('button:has(svg), [role="button"]').filter({ hasText: /^$|^\+$/ }).first();
           if (await plusButton.isVisible({ timeout: 1000 }).catch(() => false)) {
             addButton = plusButton;
@@ -1090,17 +1123,14 @@ export class ToolHandlers {
         }
 
         if (!addButton) {
-          await page.screenshot({ path: '/tmp/notebooklm-addsource-debug.png' });
-          throw new Error("Could not find Add source button. Check /tmp/notebooklm-notebook-page.png for UI state");
+          throw new Error("Could not find Add source button in NotebookLM UI");
         }
 
         await addButton.click();
         await page.waitForTimeout(1500);
 
-        // After clicking add button, check if the dialog is now open
         const dialogNowOpen = await websiteElement.isVisible({ timeout: 2000 }).catch(() => false);
         if (!dialogNowOpen) {
-          await page.screenshot({ path: '/tmp/notebooklm-dialog-not-open.png' });
           log.warning(`  ⚠️ Dialog not visible after clicking add button`);
         }
       } else {
@@ -1111,116 +1141,49 @@ export class ToolHandlers {
       if (type === "URL") {
         log.info(`  🔗 Adding URL source: ${url}`);
 
-        // Take debug screenshot before clicking
-        await page.screenshot({ path: '/tmp/notebooklm-before-click.png' });
-        log.info(`  📸 Before click screenshot saved`);
-
-        // Dump relevant HTML for inspection
-        const dialogHtml = await page.evaluate(() => {
-          // Find the modal/dialog containing "Add sources"
-          const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal, .dialog'));
-          if (dialogs.length > 0) {
-            return dialogs.map(d => d.outerHTML.substring(0, 10000)).join('\n---\n');
-          }
-          // Fallback - get body content around "Website" text
-          return document.body.innerHTML.substring(0, 30000);
-        });
-        const fs2 = await import('fs');
-        fs2.writeFileSync('/tmp/notebooklm-dialog-html.txt', dialogHtml);
-        log.info(`  📄 Dialog HTML saved to /tmp/notebooklm-dialog-html.txt`);
-
-        // Inspect HTML structure to find correct selectors
-        const htmlInspection = await page.evaluate(() => {
-          const results: string[] = [];
-          // Find all elements containing "Website" text
-          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-          let node;
-          while (node = walker.nextNode()) {
-            if (node.textContent?.trim() === 'Website') {
-              const parent = node.parentElement;
-              if (parent) {
-                results.push(`Found "Website" in: <${parent.tagName.toLowerCase()} class="${parent.className}">`);
-                // Get the clickable parent (likely has onclick or is a button-like element)
-                let clickable = parent;
-                for (let i = 0; i < 5 && clickable; i++) {
-                  const tag = clickable.tagName.toLowerCase();
-                  const cls = clickable.className;
-                  const role = clickable.getAttribute('role');
-                  results.push(`  Parent ${i}: <${tag} class="${cls}" role="${role}">`);
-                  clickable = clickable.parentElement as HTMLElement;
-                }
-              }
-            }
-          }
-          return results.join('\n');
-        });
-        log.info(`  🔍 HTML inspection:\n${htmlInspection}`);
-        // Write to file so we can read it
-        const fs = await import('fs');
-        fs.writeFileSync('/tmp/notebooklm-html-inspection.txt', htmlInspection);
-
-        // Click "Website" button using JavaScript to find and click
         const clickResult = await page.evaluate(() => {
-          // Find the element containing "Website" text and click its clickable parent
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-          let node;
-          while (node = walker.nextNode()) {
-            if (node.textContent?.trim() === 'Website') {
-              // Find clickable parent - look for role="button" or a clickable element
+          let node: Node | null;
+          while ((node = walker.nextNode())) {
+            if (node.textContent?.trim() === "Website") {
               let element = node.parentElement;
               for (let i = 0; i < 10 && element; i++) {
-                const role = element.getAttribute('role');
+                const role = element.getAttribute("role");
                 const tagName = element.tagName.toLowerCase();
-                // Check if this is a clickable element
-                if (role === 'button' || tagName === 'button' || tagName === 'a' ||
-                    element.onclick || element.classList.contains('clickable')) {
-                  (element as HTMLElement).click();
+                if (
+                  role === "button" ||
+                  tagName === "button" ||
+                  tagName === "a" ||
+                  element.onclick ||
+                  element.classList.contains("clickable")
+                ) {
+                  element.click();
                   return { success: true, clicked: `${tagName}.${element.className}` };
                 }
                 element = element.parentElement;
               }
-              // If no button found, click the immediate parent
               const parent = node.parentElement;
               if (parent) {
-                (parent as HTMLElement).click();
+                parent.click();
                 return { success: true, clicked: `fallback: ${parent.tagName}.${parent.className}` };
               }
             }
           }
-          return { success: false, error: 'Website element not found' };
+          return { success: false, error: "Website element not found" };
         });
 
         log.info(`  🖱️ Click result: ${JSON.stringify(clickResult)}`);
-        fs.appendFileSync('/tmp/notebooklm-html-inspection.txt', `\n\nClick result: ${JSON.stringify(clickResult)}`);
         if (!clickResult.success) {
           throw new Error(`Could not click Website button: ${clickResult.error}`);
         }
 
         await page.waitForTimeout(2000);
 
-        // Debug screenshot after clicking Website
-        await page.screenshot({ path: '/tmp/notebooklm-after-website-click.png' });
-        log.info(`  📸 After click screenshot saved`);
-
-        // Dump HTML after click to see what changed
-        const afterClickHtml = await page.evaluate(() => {
-          const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"], .modal, .dialog'));
-          if (dialogs.length > 0) {
-            return dialogs.map(d => d.outerHTML.substring(0, 10000)).join('\n---\n');
-          }
-          return document.body.innerHTML.substring(0, 30000);
-        });
-        fs.writeFileSync('/tmp/notebooklm-after-click-html.txt', afterClickHtml);
-        log.info(`  📄 After-click HTML saved`);
-
-        // Find and fill the URL input - Website dialog uses a textarea
         log.info(`  🔍 Looking for URL input field...`);
-
-        // Try textarea first (Website URLs dialog uses textarea), then inputs
         const urlInputSelectors = [
           'textarea[placeholder*="URL"]',
           'textarea[placeholder*="url"]',
-          'textarea',  // Website dialog typically uses textarea
+          'textarea',
           'input[type="url"]',
           'input[type="text"]',
           'input[placeholder*="URL"]',
@@ -1239,29 +1202,23 @@ export class ToolHandlers {
               log.info(`  ✅ Filled URL using selector: ${selector}`);
               break;
             }
-          } catch (e) {
+          } catch {
             // Continue to next selector
           }
         }
 
         if (!urlInputFound) {
-          await page.screenshot({ path: '/tmp/notebooklm-no-url-input.png' });
-          throw new Error('Could not find URL input field');
+          throw new Error("Could not find URL input field");
         }
 
         await page.waitForTimeout(500);
 
-        // Take screenshot before submit
-        await page.screenshot({ path: '/tmp/notebooklm-url-filled.png' });
-
-        // Wait for URL to be validated by NotebookLM (Insert button becomes enabled)
         log.info(`  ⏳ Waiting for URL validation...`);
         const insertBtn = page.locator('button:has-text("Insert")').first();
 
-        // Wait up to 15s for button to become enabled
         let buttonEnabled = false;
         for (let i = 0; i < 30; i++) {
-          const isDisabled = await insertBtn.getAttribute('disabled');
+          const isDisabled = await insertBtn.getAttribute("disabled");
           if (isDisabled === null) {
             buttonEnabled = true;
             break;
@@ -1270,9 +1227,7 @@ export class ToolHandlers {
         }
 
         if (!buttonEnabled) {
-          // Take screenshot for debugging
-          await page.screenshot({ path: '/tmp/notebooklm-insert-disabled.png' });
-          throw new Error('Insert button remained disabled - URL may be invalid or unsupported');
+          throw new Error("Insert button remained disabled - URL may be invalid or unsupported");
         }
 
         await insertBtn.click();
@@ -1282,55 +1237,53 @@ export class ToolHandlers {
       } else if (type === "YOUTUBE") {
         log.info(`  🎬 Adding YouTube source: ${url}`);
 
-        // Click "YouTube" - use JavaScript to handle Material chip structure
         const youtubeClickResult = await page.evaluate(() => {
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-          let node;
-          while (node = walker.nextNode()) {
-            if (node.textContent?.trim() === 'YouTube') {
-              // Find clickable parent - Material chip
+          let node: Node | null;
+          while ((node = walker.nextNode())) {
+            if (node.textContent?.trim() === "YouTube") {
               let element = node.parentElement;
               for (let i = 0; i < 10 && element; i++) {
-                const role = element.getAttribute('role');
+                const role = element.getAttribute("role");
                 const tagName = element.tagName.toLowerCase();
-                if (role === 'button' || role === 'option' || tagName === 'button' ||
-                    tagName === 'mat-chip' || element.classList.contains('mat-mdc-chip') ||
-                    element.classList.contains('mdc-evolution-chip')) {
-                  (element as HTMLElement).click();
+                if (
+                  role === "button" ||
+                  role === "option" ||
+                  tagName === "button" ||
+                  tagName === "mat-chip" ||
+                  element.classList.contains("mat-mdc-chip") ||
+                  element.classList.contains("mdc-evolution-chip")
+                ) {
+                  element.click();
                   return { success: true, clicked: `${tagName}.${element.className}` };
                 }
                 element = element.parentElement;
               }
-              // Fallback - click parent
               const parent = node.parentElement?.parentElement?.parentElement;
               if (parent) {
-                (parent as HTMLElement).click();
+                parent.click();
                 return { success: true, clicked: `fallback: ${parent.tagName}.${parent.className}` };
               }
             }
           }
-          return { success: false, error: 'YouTube element not found' };
+          return { success: false, error: "YouTube element not found" };
         });
 
         if (!youtubeClickResult.success) {
           throw new Error(`Could not click YouTube button: ${youtubeClickResult.error}`);
         }
-        log.info(`  🖱️ YouTube click result: ${JSON.stringify(youtubeClickResult)}`);
         await page.waitForTimeout(1500);
 
-        // Find and fill the URL input
         const urlInput = page.locator('input[type="url"], input[type="text"], input').first();
-        await urlInput.waitFor({ state: 'visible', timeout: 5000 });
+        await urlInput.waitFor({ state: "visible", timeout: 5000 });
         await urlInput.fill(url!);
         await page.waitForTimeout(500);
 
-        // Wait for YouTube URL to be validated
-        log.info(`  ⏳ Waiting for YouTube URL validation...`);
         const ytInsertBtn = page.locator('button:has-text("Insert")').first();
 
         let ytButtonEnabled = false;
         for (let i = 0; i < 30; i++) {
-          const isDisabled = await ytInsertBtn.getAttribute('disabled');
+          const isDisabled = await ytInsertBtn.getAttribute("disabled");
           if (isDisabled === null) {
             ytButtonEnabled = true;
             break;
@@ -1339,52 +1292,52 @@ export class ToolHandlers {
         }
 
         if (!ytButtonEnabled) {
-          await page.screenshot({ path: '/tmp/notebooklm-youtube-insert-disabled.png' });
-          throw new Error('Insert button remained disabled - YouTube URL may be invalid');
+          throw new Error("Insert button remained disabled - YouTube URL may be invalid");
         }
 
         await ytInsertBtn.click();
-        log.info(`  ✅ Clicked Insert`);
         await page.waitForTimeout(2000);
 
       } else if (type === "TEXT") {
         log.info(`  📝 Adding TEXT source`);
 
-        // Click "Copied text" - use JavaScript to handle Material chip structure
         const textClickResult = await page.evaluate(() => {
           const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-          let node;
-          while (node = walker.nextNode()) {
-            if (node.textContent?.trim() === 'Copied text') {
+          let node: Node | null;
+          while ((node = walker.nextNode())) {
+            if (node.textContent?.trim() === "Copied text") {
               let element = node.parentElement;
               for (let i = 0; i < 10 && element; i++) {
-                const role = element.getAttribute('role');
+                const role = element.getAttribute("role");
                 const tagName = element.tagName.toLowerCase();
-                if (role === 'button' || role === 'option' || tagName === 'button' ||
-                    tagName === 'mat-chip' || element.classList.contains('mat-mdc-chip') ||
-                    element.classList.contains('mdc-evolution-chip')) {
-                  (element as HTMLElement).click();
+                if (
+                  role === "button" ||
+                  role === "option" ||
+                  tagName === "button" ||
+                  tagName === "mat-chip" ||
+                  element.classList.contains("mat-mdc-chip") ||
+                  element.classList.contains("mdc-evolution-chip")
+                ) {
+                  element.click();
                   return { success: true, clicked: `${tagName}.${element.className}` };
                 }
                 element = element.parentElement;
               }
               const parent = node.parentElement?.parentElement?.parentElement;
               if (parent) {
-                (parent as HTMLElement).click();
+                parent.click();
                 return { success: true, clicked: `fallback: ${parent.tagName}.${parent.className}` };
               }
             }
           }
-          return { success: false, error: 'Copied text element not found' };
+          return { success: false, error: "Copied text element not found" };
         });
 
         if (!textClickResult.success) {
           throw new Error(`Could not click Copied text button: ${textClickResult.error}`);
         }
-        log.info(`  🖱️ Copied text click result: ${JSON.stringify(textClickResult)}`);
         await page.waitForTimeout(1500);
 
-        // Fill title if provided
         if (title) {
           const titleInput = page.locator('input[placeholder*="title"], input[placeholder*="Title"], input[placeholder*="name"], input[placeholder*="Name"]').first();
           if (await titleInput.isVisible({ timeout: 2000 }).catch(() => false)) {
@@ -1392,19 +1345,16 @@ export class ToolHandlers {
           }
         }
 
-        // Fill content in textarea
-        const contentInput = page.locator('textarea').first();
-        await contentInput.waitFor({ state: 'visible', timeout: 5000 });
+        const contentInput = page.locator("textarea").first();
+        await contentInput.waitFor({ state: "visible", timeout: 5000 });
         await contentInput.fill(content!);
         await page.waitForTimeout(500);
 
-        // Wait for text content to be validated
-        log.info(`  ⏳ Waiting for text validation...`);
         const textInsertBtn = page.locator('button:has-text("Insert")').first();
 
         let textButtonEnabled = false;
         for (let i = 0; i < 20; i++) {
-          const isDisabled = await textInsertBtn.getAttribute('disabled');
+          const isDisabled = await textInsertBtn.getAttribute("disabled");
           if (isDisabled === null) {
             textButtonEnabled = true;
             break;
@@ -1413,12 +1363,10 @@ export class ToolHandlers {
         }
 
         if (!textButtonEnabled) {
-          await page.screenshot({ path: '/tmp/notebooklm-text-insert-disabled.png' });
-          throw new Error('Insert button remained disabled - text content may be invalid');
+          throw new Error("Insert button remained disabled - text content may be invalid");
         }
 
         await textInsertBtn.click();
-        log.info(`  ✅ Clicked Insert`);
         await page.waitForTimeout(2000);
       }
 
@@ -1436,7 +1384,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] add_source failed: ${errorMessage}`);
       return {
         success: false,
@@ -1470,7 +1418,7 @@ export class ToolHandlers {
     try {
       const session = await this.sessionManager.getOrCreateSession(
         undefined,
-        `https://notebooklm.google.com/notebook/${notebook_id}`
+        this.buildNotebookUrl(notebook_id)
       );
       const page = session.getPage();
 
@@ -1489,7 +1437,7 @@ export class ToolHandlers {
         data: result,
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] add_sources_bulk failed: ${errorMessage}`);
       return {
         success: false,
@@ -1512,7 +1460,7 @@ export class ToolHandlers {
     try {
       const session = await this.sessionManager.getOrCreateSession(
         undefined,
-        `https://notebooklm.google.com/notebook/${notebook_id}`
+        this.buildNotebookUrl(notebook_id)
       );
       const page = session.getPage();
 
@@ -1531,7 +1479,7 @@ export class ToolHandlers {
         data: { sources },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] list_notebook_sources failed: ${errorMessage}`);
       return {
         success: false,
@@ -1570,7 +1518,7 @@ export class ToolHandlers {
         data: { notebooks },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] list_all_notebooks failed: ${errorMessage}`);
       return {
         success: false,
@@ -1601,7 +1549,7 @@ export class ToolHandlers {
     try {
       const session = await this.sessionManager.getOrCreateSession(
         undefined,
-        `https://notebooklm.google.com/notebook/${notebook_id}`
+        this.buildNotebookUrl(notebook_id)
       );
       const page = session.getPage();
 
@@ -1610,8 +1558,8 @@ export class ToolHandlers {
       }
 
       // Fetch playlist videos
-      const { fetchPlaylistVideosInBrowser } = await import("../utils/youtube-parser.js");
-      const playlistInfo = await fetchPlaylistVideosInBrowser(page, playlist_url, max_videos);
+      const { fetchPlaylistVideos } = await import("../utils/youtube-parser.js");
+      const playlistInfo = await fetchPlaylistVideos(playlist_url, max_videos, this.fetchImpl);
 
       if (playlistInfo.videos.length === 0) {
         return {
@@ -1629,19 +1577,38 @@ export class ToolHandlers {
         url: video.url,
       }));
 
-      const result = await apiClient.addSourcesBulk(notebook_id, sources);
+      // Chunk into batches of SECURITY_LIMITS.maxBulkSources (50) and surface any batch failure
+      const batchSize = SECURITY_LIMITS.maxBulkSources;
+      let importedCount = 0;
+      for (let i = 0; i < sources.length; i += batchSize) {
+        const batch = sources.slice(i, i + batchSize);
+        const batchResult = await apiClient.addSourcesBulk(notebook_id, batch);
+        if (!batchResult.success) {
+          const batchErr = this.formatError(
+            batchResult.errors?.join("; ") || "Bulk source batch failed"
+          );
+          log.error(
+            `❌ [TOOL] import_youtube_playlist batch failed (${importedCount}/${sources.length} imported): ${batchErr}`
+          );
+          return {
+            success: false,
+            error: `Playlist import failed after ${importedCount}/${sources.length} videos: ${batchErr}`,
+          };
+        }
+        importedCount += batch.length;
+      }
 
-      log.success(`✅ [TOOL] import_youtube_playlist completed: ${playlistInfo.videos.length} videos`);
+      log.success(`✅ [TOOL] import_youtube_playlist completed: ${importedCount} videos`);
       return {
         success: true,
         data: {
-          success: result.success,
-          videos_imported: playlistInfo.videos.length,
-          total_in_playlist: playlistInfo.totalVideos || playlistInfo.videos.length,
+          success: true,
+          videos_imported: importedCount,
+          total_in_playlist: playlistInfo.totalVideos || importedCount,
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] import_youtube_playlist failed: ${errorMessage}`);
       return {
         success: false,
@@ -1671,7 +1638,7 @@ export class ToolHandlers {
     try {
       const session = await this.sessionManager.getOrCreateSession(
         undefined,
-        `https://notebooklm.google.com/notebook/${notebook_id}`
+        this.buildNotebookUrl(notebook_id)
       );
       const page = session.getPage();
 
@@ -1680,8 +1647,8 @@ export class ToolHandlers {
       }
 
       // Parse RSS feed
-      const { parseRSSFeedInBrowser } = await import("../utils/bulk-import.js");
-      const items = await parseRSSFeedInBrowser(page, feed_url);
+      const { parseRSSFeed } = await import("../utils/bulk-import.js");
+      const items = await parseRSSFeed(feed_url, this.fetchImpl);
 
       if (items.length === 0) {
         return {
@@ -1702,18 +1669,37 @@ export class ToolHandlers {
         url: item.url,
       }));
 
-      const result = await apiClient.addSourcesBulk(notebook_id, sources);
+      // Chunk into batches of SECURITY_LIMITS.maxBulkSources (50) and surface any batch failure
+      const batchSize = SECURITY_LIMITS.maxBulkSources;
+      let importedCount = 0;
+      for (let i = 0; i < sources.length; i += batchSize) {
+        const batch = sources.slice(i, i + batchSize);
+        const batchResult = await apiClient.addSourcesBulk(notebook_id, batch);
+        if (!batchResult.success) {
+          const batchErr = this.formatError(
+            batchResult.errors?.join("; ") || "Bulk source batch failed"
+          );
+          log.error(
+            `❌ [TOOL] import_rss_feed batch failed (${importedCount}/${sources.length} imported): ${batchErr}`
+          );
+          return {
+            success: false,
+            error: `RSS feed import failed after ${importedCount}/${sources.length} items: ${batchErr}`,
+          };
+        }
+        importedCount += batch.length;
+      }
 
-      log.success(`✅ [TOOL] import_rss_feed completed: ${limitedItems.length} items`);
+      log.success(`✅ [TOOL] import_rss_feed completed: ${importedCount} items`);
       return {
         success: true,
         data: {
-          success: result.success,
-          items_imported: limitedItems.length,
+          success: true,
+          items_imported: importedCount,
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] import_rss_feed failed: ${errorMessage}`);
       return {
         success: false,
@@ -1740,7 +1726,7 @@ export class ToolHandlers {
 
     try {
       // Navigate to the notebook
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -1843,7 +1829,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] delete_source failed: ${errorMessage}`);
       return {
         success: false,
@@ -1868,7 +1854,7 @@ export class ToolHandlers {
 
     try {
       // Navigate to the notebook
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -1907,8 +1893,7 @@ export class ToolHandlers {
       }
 
       if (!menuClicked) {
-        await page.screenshot({ path: '/tmp/notebooklm-delete-menu-not-found.png' });
-        throw new Error("Could not find notebook menu. Check /tmp/notebooklm-delete-menu-not-found.png");
+        throw new Error("Could not find notebook menu in NotebookLM UI");
       }
 
       await page.waitForTimeout(500);
@@ -1919,23 +1904,22 @@ export class ToolHandlers {
       const deleteResult = await page.evaluate(() => {
         // Find "Delete" or "Delete notebook" menu item
         const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        let node;
-        while (node = walker.nextNode()) {
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
           const text = node.textContent?.trim().toLowerCase();
           if (text === 'delete' || text === 'delete notebook') {
             let element = node.parentElement;
             for (let i = 0; i < 5 && element; i++) {
               const role = element.getAttribute('role');
               if (role === 'menuitem' || role === 'button' || element.tagName.toLowerCase() === 'button') {
-                (element as HTMLElement).click();
+                element.click();
                 return { success: true, clicked: element.tagName };
               }
               element = element.parentElement;
             }
-            // Fallback: click the text's parent
             const parent = node.parentElement;
             if (parent) {
-              (parent as HTMLElement).click();
+              parent.click();
               return { success: true, clicked: 'parent' };
             }
           }
@@ -1944,7 +1928,6 @@ export class ToolHandlers {
       });
 
       if (!deleteResult.success) {
-        await page.screenshot({ path: '/tmp/notebooklm-delete-option-not-found.png' });
         throw new Error("Could not find Delete notebook option");
       }
 
@@ -2012,7 +1995,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] delete_notebook_permanently failed: ${errorMessage}`);
       return {
         success: false,
@@ -2042,7 +2025,7 @@ export class ToolHandlers {
 
     try {
       // Navigate to the notebook
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -2081,8 +2064,6 @@ export class ToolHandlers {
       }
 
       if (!audioSectionFound) {
-        // Take screenshot for debugging
-        await page.screenshot({ path: '/tmp/notebooklm-audio-not-found.png' });
         log.warning(`  ⚠️ Audio section not found, checking if it's on the main page`);
       }
 
@@ -2147,8 +2128,6 @@ export class ToolHandlers {
       }
 
       if (!generateClicked) {
-        await page.screenshot({ path: '/tmp/notebooklm-generate-not-found.png' });
-
         // Check if audio already exists
         const playButton = page.locator('button[aria-label*="Play"], [aria-label*="play"]').first();
         if (await playButton.isVisible({ timeout: 1000 }).catch(() => false)) {
@@ -2162,7 +2141,7 @@ export class ToolHandlers {
           };
         }
 
-        throw new Error("Could not find Generate button. Check /tmp/notebooklm-generate-not-found.png");
+        throw new Error("Could not find Generate button in NotebookLM UI");
       }
 
       // Wait for generation to start
@@ -2217,7 +2196,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] generate_audio_overview failed: ${errorMessage}`);
       return {
         success: false,
@@ -2242,7 +2221,7 @@ export class ToolHandlers {
     log.info(`  Notebook ID: ${notebook_id}`);
 
     try {
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -2302,7 +2281,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] get_audio_overview_status failed: ${errorMessage}`);
       return {
         success: false,
@@ -2329,7 +2308,7 @@ export class ToolHandlers {
     log.info(`  New Title: ${new_title}`);
 
     try {
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -2381,7 +2360,6 @@ export class ToolHandlers {
       }
 
       if (!titleElement) {
-        await page.screenshot({ path: '/tmp/notebooklm-rename-not-found.png' });
         throw new Error("Could not find editable title element");
       }
 
@@ -2401,7 +2379,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] rename_notebook failed: ${errorMessage}`);
       return {
         success: false,
@@ -2430,7 +2408,7 @@ export class ToolHandlers {
     log.info(`  New Name: ${new_name}`);
 
     try {
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -2517,7 +2495,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] rename_source failed: ${errorMessage}`);
       return {
         success: false,
@@ -2544,7 +2522,7 @@ export class ToolHandlers {
     log.info(`  Notebook ID: ${notebook_id}`);
 
     try {
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -2607,7 +2585,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] get_notebook_details failed: ${errorMessage}`);
       return {
         success: false,
@@ -2634,7 +2612,7 @@ export class ToolHandlers {
 
     try {
       // Get or create session for this notebook
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -2706,11 +2684,14 @@ export class ToolHandlers {
         }
       }
 
-      // Download the audio file
-      const defaultPath = `/tmp/notebooklm-audio-${notebook_id}.mp3`;
-      const savePath = output_path || defaultPath;
+      // Resolve output path strictly inside CONFIG.exportDir (blocks path traversal & symlinks)
+      const savePath = resolveConfinedExportPathSync(
+        output_path,
+        `notebooklm-audio-${notebook_id}.mp3`,
+        CONFIG.exportDir
+      );
 
-      // Ensure we have a valid URL
+      // Ensure we have a valid allowlisted Google/NotebookLM media URL
       const audioUrl = audioInfo.url;
       if (!audioUrl) {
         return {
@@ -2719,35 +2700,24 @@ export class ToolHandlers {
         };
       }
 
-      // Use page.evaluate to fetch the audio and get it as base64
-      const audioData = await page.evaluate(async (url: string) => {
-        try {
-          const response = await fetch(url);
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const blob = await response.blob();
-          const reader = new FileReader();
-          return new Promise<string>((resolve, reject) => {
-            reader.onloadend = () => resolve(reader.result as string);
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          });
-        } catch (e) {
-          return null;
-        }
-      }, audioUrl);
+      const fetchRes = await safePageFetch(page, audioUrl, {
+        profile: "google_media",
+        method: "GET",
+        credentials: "include",
+        responseMode: "base64",
+        maxBytes: SECURITY_LIMITS.maxAudioDownloadBytes,
+        timeoutMs: 60_000,
+      });
 
-      if (!audioData) {
+      if (!fetchRes.success || !fetchRes.base64) {
         return {
           success: false,
-          error: "Failed to download audio file",
+          error: fetchRes.error || "Failed to download audio file",
         };
       }
 
-      // Convert base64 to file
-      const base64Data = audioData.split(',')[1];
-      const { writeFileSync } = await import('fs');
-      const buffer = Buffer.from(base64Data, 'base64');
-      writeFileSync(savePath, buffer);
+      const buffer = Buffer.from(fetchRes.base64, "base64");
+      await atomicWriteFile(savePath, buffer, { secret: false });
 
       log.success(`✅ [TOOL] download_audio_overview completed: ${savePath}`);
       return {
@@ -2759,7 +2729,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] download_audio_overview failed: ${errorMessage}`);
       return {
         success: false,
@@ -2781,7 +2751,7 @@ export class ToolHandlers {
 
     try {
       // Get or create session for this notebook
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -2837,7 +2807,7 @@ export class ToolHandlers {
       }
 
       // Fallback: construct the share URL
-      const shareUrl = `https://notebooklm.google.com/notebook/${notebook_id}?sharing=true`;
+      const shareUrl = `${this.buildNotebookUrl(notebook_id)}?sharing=true`;
 
       log.success(`✅ [TOOL] get_share_link completed (constructed URL)`);
       return {
@@ -2849,7 +2819,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] get_share_link failed: ${errorMessage}`);
       return {
         success: false,
@@ -2874,7 +2844,7 @@ export class ToolHandlers {
 
     try {
       // Get or create session for this notebook
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -2953,16 +2923,21 @@ export class ToolHandlers {
         }
       }
 
-      // Save or return content
+      // Save or return content (confined strictly inside CONFIG.exportDir)
       if (output_path) {
-        const { writeFileSync } = await import('fs');
-        writeFileSync(output_path, content, 'utf-8');
+        const ext = format === "markdown" ? "md" : "txt";
+        const safeOutPath = resolveConfinedExportPathSync(
+          output_path,
+          `notebooklm-chat-${notebook_id}.${ext}`,
+          CONFIG.exportDir
+        );
+        await atomicWriteFile(safeOutPath, content, { secret: false });
 
-        log.success(`✅ [TOOL] export_chat_history completed: ${output_path}`);
+        log.success(`✅ [TOOL] export_chat_history completed: ${safeOutPath}`);
         return {
           success: true,
           data: {
-            file_path: output_path,
+            file_path: safeOutPath,
             message_count: chatMessages.length,
             format,
           },
@@ -2979,7 +2954,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] export_chat_history failed: ${errorMessage}`);
       return {
         success: false,
@@ -3008,7 +2983,7 @@ export class ToolHandlers {
 
     try {
       // Get or create session for this notebook
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -3115,7 +3090,7 @@ export class ToolHandlers {
         error: "Could not find note creation interface. Make sure the notebook has a Notes/Studio section.",
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] create_note failed: ${errorMessage}`);
       return {
         success: false,
@@ -3137,7 +3112,7 @@ export class ToolHandlers {
 
     try {
       // Get or create session for this notebook
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -3199,7 +3174,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] list_notes failed: ${errorMessage}`);
       return {
         success: false,
@@ -3222,8 +3197,12 @@ export class ToolHandlers {
     log.info(`  Note ID: ${note_id}`);
 
     try {
+      if (!isValidEntityId(note_id)) {
+        throw new Error("Invalid note_id format");
+      }
+
       // Get or create session for this notebook
-      const notebookUrl = `https://notebooklm.google.com/notebook/${notebook_id}`;
+      const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
       const page = session.getPage();
 
@@ -3306,10 +3285,24 @@ export class ToolHandlers {
         };
       }
 
-      // Try right-click context menu
-      const noteElement = page.locator(`[data-note-id="${note_id}"], [data-id="${note_id}"]`).first();
-      if (await noteElement.isVisible({ timeout: 1000 }).catch(() => false)) {
-        await noteElement.click({ button: 'right' });
+      // Try right-click context menu using safe exact attribute comparison (zero CSS selector interpolation)
+      const noteBounds = await page.evaluate((targetId: string) => {
+        const candidates = document.querySelectorAll("[data-note-id], [data-id]");
+        for (const el of candidates) {
+          if (
+            el.getAttribute("data-note-id") === targetId ||
+            el.getAttribute("data-id") === targetId
+          ) {
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            }
+          }
+        }
+        return null;
+      }, note_id);
+      if (noteBounds) {
+        await page.mouse.click(noteBounds.x, noteBounds.y, { button: "right" });
         await page.waitForTimeout(500);
 
         const deleteOption = await page.evaluate(() => {
@@ -3342,7 +3335,7 @@ export class ToolHandlers {
         error: "Could not find delete button for the note",
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] delete_note failed: ${errorMessage}`);
       return {
         success: false,

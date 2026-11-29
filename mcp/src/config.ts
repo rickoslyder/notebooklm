@@ -2,33 +2,24 @@
  * Configuration for NotebookLM MCP Server
  *
  * Config Priority (highest to lowest):
- * 1. Hardcoded Defaults (works out of the box!)
- * 2. Environment Variables (optional, for advanced users)
- * 3. Tool Parameters (passed by Claude at runtime)
- *
- * No config.json file needed - all settings via ENV or tool parameters!
+ * 1. Tool Parameters (passed at runtime)
+ * 2. Environment Variables
+ * 3. Defaults
  */
 
 import envPaths from "env-paths";
-import fs from "fs";
-import path from "path";
+import fs from "node:fs";
+import path from "node:path";
+import { SECURITY_LIMITS } from "./core/security-policy.js";
 
-// Cross-platform data paths (unified without -nodejs suffix)
-// Linux: ~/.local/share/notebooklm-mcp/
-// macOS: ~/Library/Application Support/notebooklm-mcp/
-// Windows: %APPDATA%\notebooklm-mcp\
-// IMPORTANT: Pass empty string suffix to disable envPaths' default '-nodejs' suffix!
-const paths = envPaths("notebooklm-mcp", {suffix: ""});
+const paths = envPaths("notebooklm-mcp", { suffix: "" });
 
-/**
- * Google NotebookLM Auth URL (used by setup_auth)
- * This is the base Google login URL that redirects to NotebookLM
- */
 export const NOTEBOOKLM_AUTH_URL =
   "https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fnotebooklm.google.com%2F&flowName=GlifWebSignIn&flowEntry=ServiceLogin";
 
+export type ProfileStrategy = "auto" | "single" | "isolated";
+
 export interface Config {
-  // NotebookLM - optional, used for legacy default notebook
   notebookUrl: string;
 
   // Browser Settings
@@ -62,15 +53,16 @@ export interface Config {
   browserStateDir: string;
   chromeProfileDir: string;
   chromeInstancesDir: string;
+  exportDir: string;
 
-  // Library Configuration (optional, for default notebook metadata)
+  // Library Configuration
   notebookDescription: string;
   notebookTopics: string[];
   notebookContentTypes: string[];
   notebookUseCases: string[];
 
   // Multi-instance profile strategy
-  profileStrategy: "auto" | "single" | "isolated";
+  profileStrategy: ProfileStrategy;
   cloneProfileOnIsolated: boolean;
   cleanupInstancesOnStartup: boolean;
   cleanupInstancesOnShutdown: boolean;
@@ -78,29 +70,26 @@ export interface Config {
   instanceProfileMaxCount: number;
 }
 
-/**
- * Default Configuration (works out of the box!)
- */
+const resolvedDataDir = process.env.NOTEBOOKLM_DATA_DIR || paths.data;
+const resolvedConfigDir = process.env.NOTEBOOKLM_CONFIG_DIR || paths.config;
+const resolvedExportDir =
+  process.env.NOTEBOOKLM_EXPORT_DIR || path.join(resolvedDataDir, "exports");
+
 const DEFAULTS: Config = {
-  // NotebookLM
   notebookUrl: "",
 
-  // Browser Settings
   headless: true,
   browserTimeout: 30000,
   viewport: { width: 1024, height: 768 },
 
-  // Session Management
   maxSessions: 10,
-  sessionTimeout: 900, // 15 minutes
+  sessionTimeout: 900,
 
-  // Authentication
   autoLoginEnabled: false,
   loginEmail: "",
   loginPassword: "",
-  autoLoginTimeoutMs: 120000, // 2 minutes
+  autoLoginTimeoutMs: 120000,
 
-  // Stealth Settings
   stealthEnabled: true,
   stealthRandomDelays: true,
   stealthHumanTyping: true,
@@ -110,20 +99,18 @@ const DEFAULTS: Config = {
   minDelayMs: 100,
   maxDelayMs: 400,
 
-  // Paths (cross-platform via env-paths)
-  configDir: paths.config,
-  dataDir: paths.data,
-  browserStateDir: path.join(paths.data, "browser_state"),
-  chromeProfileDir: path.join(paths.data, "chrome_profile"),
-  chromeInstancesDir: path.join(paths.data, "chrome_profile_instances"),
+  configDir: resolvedConfigDir,
+  dataDir: resolvedDataDir,
+  browserStateDir: path.join(resolvedDataDir, "browser_state"),
+  chromeProfileDir: path.join(resolvedDataDir, "chrome_profile"),
+  chromeInstancesDir: path.join(resolvedDataDir, "chrome_profile_instances"),
+  exportDir: resolvedExportDir,
 
-  // Library Configuration
   notebookDescription: "General knowledge base",
   notebookTopics: ["General topics"],
   notebookContentTypes: ["documentation", "examples"],
   notebookUseCases: ["General research"],
 
-  // Multi-instance strategy
   profileStrategy: "auto",
   cloneProfileOnIsolated: false,
   cleanupInstancesOnStartup: true,
@@ -132,10 +119,6 @@ const DEFAULTS: Config = {
   instanceProfileMaxCount: 20,
 };
 
-
-/**
- * Parse boolean from string (for env vars)
- */
 function parseBoolean(value: string | undefined, defaultValue: boolean): boolean {
   if (value === undefined) return defaultValue;
   const lower = value.toLowerCase();
@@ -144,97 +127,138 @@ function parseBoolean(value: string | undefined, defaultValue: boolean): boolean
   return defaultValue;
 }
 
-/**
- * Parse integer from string (for env vars)
- */
 function parseInteger(value: string | undefined, defaultValue: number): number {
   if (value === undefined) return defaultValue;
   const parsed = Number.parseInt(value, 10);
   return Number.isNaN(parsed) ? defaultValue : parsed;
 }
 
-/**
- * Parse comma-separated array (for env vars)
- */
 function parseArray(value: string | undefined, defaultValue: string[]): string[] {
   if (!value) return defaultValue;
-  return value.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+  return value
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
 }
 
-/**
- * Apply environment variable overrides (legacy support)
- */
+function parseProfileStrategy(
+  value: string | undefined,
+  defaultValue: ProfileStrategy
+): ProfileStrategy {
+  if (value === "auto" || value === "single" || value === "isolated") {
+    return value;
+  }
+  return defaultValue;
+}
+
 function applyEnvOverrides(config: Config): Config {
+  const rawMaxSessions = parseInteger(process.env.MAX_SESSIONS, config.maxSessions);
+  const clampedMaxSessions = Math.max(
+    1,
+    Math.min(rawMaxSessions, SECURITY_LIMITS.maxSessionsCeiling)
+  );
+  const rawTimeout = parseInteger(process.env.SESSION_TIMEOUT, config.sessionTimeout);
+
   return {
     ...config,
-    // Override with env vars if present
     notebookUrl: process.env.NOTEBOOK_URL || config.notebookUrl,
     headless: parseBoolean(process.env.HEADLESS, config.headless),
-    browserTimeout: parseInteger(process.env.BROWSER_TIMEOUT, config.browserTimeout),
-    maxSessions: parseInteger(process.env.MAX_SESSIONS, config.maxSessions),
-    sessionTimeout: parseInteger(process.env.SESSION_TIMEOUT, config.sessionTimeout),
-    autoLoginEnabled: parseBoolean(process.env.AUTO_LOGIN_ENABLED, config.autoLoginEnabled),
+    browserTimeout: Math.max(
+      1000,
+      parseInteger(process.env.BROWSER_TIMEOUT, config.browserTimeout)
+    ),
+    maxSessions: clampedMaxSessions,
+    sessionTimeout: Math.max(10, rawTimeout),
+    autoLoginEnabled: parseBoolean(
+      process.env.AUTO_LOGIN_ENABLED,
+      config.autoLoginEnabled
+    ),
     loginEmail: process.env.LOGIN_EMAIL || config.loginEmail,
     loginPassword: process.env.LOGIN_PASSWORD || config.loginPassword,
-    autoLoginTimeoutMs: parseInteger(process.env.AUTO_LOGIN_TIMEOUT_MS, config.autoLoginTimeoutMs),
+    autoLoginTimeoutMs: Math.max(
+      5000,
+      parseInteger(process.env.AUTO_LOGIN_TIMEOUT_MS, config.autoLoginTimeoutMs)
+    ),
     stealthEnabled: parseBoolean(process.env.STEALTH_ENABLED, config.stealthEnabled),
-    stealthRandomDelays: parseBoolean(process.env.STEALTH_RANDOM_DELAYS, config.stealthRandomDelays),
-    stealthHumanTyping: parseBoolean(process.env.STEALTH_HUMAN_TYPING, config.stealthHumanTyping),
-    stealthMouseMovements: parseBoolean(process.env.STEALTH_MOUSE_MOVEMENTS, config.stealthMouseMovements),
-    typingWpmMin: parseInteger(process.env.TYPING_WPM_MIN, config.typingWpmMin),
-    typingWpmMax: parseInteger(process.env.TYPING_WPM_MAX, config.typingWpmMax),
-    minDelayMs: parseInteger(process.env.MIN_DELAY_MS, config.minDelayMs),
-    maxDelayMs: parseInteger(process.env.MAX_DELAY_MS, config.maxDelayMs),
-    notebookDescription: process.env.NOTEBOOK_DESCRIPTION || config.notebookDescription,
+    stealthRandomDelays: parseBoolean(
+      process.env.STEALTH_RANDOM_DELAYS,
+      config.stealthRandomDelays
+    ),
+    stealthHumanTyping: parseBoolean(
+      process.env.STEALTH_HUMAN_TYPING,
+      config.stealthHumanTyping
+    ),
+    stealthMouseMovements: parseBoolean(
+      process.env.STEALTH_MOUSE_MOVEMENTS,
+      config.stealthMouseMovements
+    ),
+    typingWpmMin: Math.max(20, parseInteger(process.env.TYPING_WPM_MIN, config.typingWpmMin)),
+    typingWpmMax: Math.max(20, parseInteger(process.env.TYPING_WPM_MAX, config.typingWpmMax)),
+    minDelayMs: Math.max(0, parseInteger(process.env.MIN_DELAY_MS, config.minDelayMs)),
+    maxDelayMs: Math.max(0, parseInteger(process.env.MAX_DELAY_MS, config.maxDelayMs)),
+    notebookDescription:
+      process.env.NOTEBOOK_DESCRIPTION || config.notebookDescription,
     notebookTopics: parseArray(process.env.NOTEBOOK_TOPICS, config.notebookTopics),
-    notebookContentTypes: parseArray(process.env.NOTEBOOK_CONTENT_TYPES, config.notebookContentTypes),
-    notebookUseCases: parseArray(process.env.NOTEBOOK_USE_CASES, config.notebookUseCases),
-    profileStrategy: (process.env.NOTEBOOK_PROFILE_STRATEGY as any) || config.profileStrategy,
-    cloneProfileOnIsolated: parseBoolean(process.env.NOTEBOOK_CLONE_PROFILE, config.cloneProfileOnIsolated),
-    cleanupInstancesOnStartup: parseBoolean(process.env.NOTEBOOK_CLEANUP_ON_STARTUP, config.cleanupInstancesOnStartup),
-    cleanupInstancesOnShutdown: parseBoolean(process.env.NOTEBOOK_CLEANUP_ON_SHUTDOWN, config.cleanupInstancesOnShutdown),
-    instanceProfileTtlHours: parseInteger(process.env.NOTEBOOK_INSTANCE_TTL_HOURS, config.instanceProfileTtlHours),
-    instanceProfileMaxCount: parseInteger(process.env.NOTEBOOK_INSTANCE_MAX_COUNT, config.instanceProfileMaxCount),
+    notebookContentTypes: parseArray(
+      process.env.NOTEBOOK_CONTENT_TYPES,
+      config.notebookContentTypes
+    ),
+    notebookUseCases: parseArray(
+      process.env.NOTEBOOK_USE_CASES,
+      config.notebookUseCases
+    ),
+    profileStrategy: parseProfileStrategy(
+      process.env.NOTEBOOK_PROFILE_STRATEGY,
+      config.profileStrategy
+    ),
+    cloneProfileOnIsolated: parseBoolean(
+      process.env.NOTEBOOK_CLONE_PROFILE,
+      config.cloneProfileOnIsolated
+    ),
+    cleanupInstancesOnStartup: parseBoolean(
+      process.env.NOTEBOOK_CLEANUP_ON_STARTUP,
+      config.cleanupInstancesOnStartup
+    ),
+    cleanupInstancesOnShutdown: parseBoolean(
+      process.env.NOTEBOOK_CLEANUP_ON_SHUTDOWN,
+      config.cleanupInstancesOnShutdown
+    ),
+    instanceProfileTtlHours: Math.max(
+      0,
+      parseInteger(process.env.NOTEBOOK_INSTANCE_TTL_HOURS, config.instanceProfileTtlHours)
+    ),
+    instanceProfileMaxCount: Math.max(
+      0,
+      parseInteger(process.env.NOTEBOOK_INSTANCE_MAX_COUNT, config.instanceProfileMaxCount)
+    ),
   };
 }
 
-/**
- * Build final configuration
- * Priority: Defaults → Environment Variables → Tool Parameters (at runtime)
- * No config.json files - everything via ENV or tool parameters!
- */
 function buildConfig(): Config {
   return applyEnvOverrides(DEFAULTS);
 }
 
-/**
- * Global configuration instance
- */
 export const CONFIG: Config = buildConfig();
 
-/**
- * Ensure all required directories exist
- * NOTE: We do NOT create configDir - it's not needed!
- */
 export function ensureDirectories(): void {
-  const dirs = [
+  const standardDirs = [
     CONFIG.dataDir,
-    CONFIG.browserStateDir,
     CONFIG.chromeProfileDir,
     CONFIG.chromeInstancesDir,
+    CONFIG.exportDir,
   ];
 
-  for (const dir of dirs) {
+  for (const dir of standardDirs) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
   }
+
+  if (!fs.existsSync(CONFIG.browserStateDir)) {
+    fs.mkdirSync(CONFIG.browserStateDir, { recursive: true, mode: 0o700 });
+  }
 }
 
-
-/**
- * Browser options that can be passed via tool parameters
- */
 export interface BrowserOptions {
   show?: boolean;
   headless?: boolean;
@@ -262,14 +286,15 @@ export function applyBrowserOptions(
   options?: BrowserOptions,
   legacyShowBrowser?: boolean
 ): Config {
-  const config = { ...CONFIG };
+  const config: Config = {
+    ...CONFIG,
+    viewport: { ...CONFIG.viewport },
+  };
 
-  // Handle legacy show_browser parameter
   if (legacyShowBrowser !== undefined) {
     config.headless = !legacyShowBrowser;
   }
 
-  // Apply browser_options (takes precedence over legacy parameter)
   if (options) {
     if (options.show !== undefined) {
       config.headless = !options.show;
@@ -277,8 +302,8 @@ export function applyBrowserOptions(
     if (options.headless !== undefined) {
       config.headless = options.headless;
     }
-    if (options.timeout_ms !== undefined) {
-      config.browserTimeout = options.timeout_ms;
+    if (options.timeout_ms !== undefined && Number.isFinite(options.timeout_ms)) {
+      config.browserTimeout = Math.max(1000, Math.min(options.timeout_ms, 300_000));
     }
     if (options.stealth) {
       const s = options.stealth;
@@ -286,10 +311,10 @@ export function applyBrowserOptions(
       if (s.random_delays !== undefined) config.stealthRandomDelays = s.random_delays;
       if (s.human_typing !== undefined) config.stealthHumanTyping = s.human_typing;
       if (s.mouse_movements !== undefined) config.stealthMouseMovements = s.mouse_movements;
-      if (s.typing_wpm_min !== undefined) config.typingWpmMin = s.typing_wpm_min;
-      if (s.typing_wpm_max !== undefined) config.typingWpmMax = s.typing_wpm_max;
-      if (s.delay_min_ms !== undefined) config.minDelayMs = s.delay_min_ms;
-      if (s.delay_max_ms !== undefined) config.maxDelayMs = s.delay_max_ms;
+      if (s.typing_wpm_min !== undefined) config.typingWpmMin = Math.max(20, s.typing_wpm_min);
+      if (s.typing_wpm_max !== undefined) config.typingWpmMax = Math.max(20, s.typing_wpm_max);
+      if (s.delay_min_ms !== undefined) config.minDelayMs = Math.max(0, s.delay_min_ms);
+      if (s.delay_max_ms !== undefined) config.maxDelayMs = Math.max(0, s.delay_max_ms);
     }
     if (options.viewport) {
       config.viewport = {
@@ -302,5 +327,4 @@ export function applyBrowserOptions(
   return config;
 }
 
-// Create directories on import
 ensureDirectories();

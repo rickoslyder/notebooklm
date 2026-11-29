@@ -1,6 +1,7 @@
 // Platform registry and detection
 
 import type { PlatformConfig } from './base';
+import { isHostExactOrSubdomain } from '../../lib/security';
 
 // Platform implementations will be registered here
 const platforms: PlatformConfig[] = [];
@@ -19,7 +20,7 @@ export function detectPlatform(): PlatformConfig | null {
   const hostname = window.location.hostname;
 
   for (const platform of platforms) {
-    if (platform.hostnames.some(h => hostname.includes(h))) {
+    if (isHostExactOrSubdomain(hostname, platform.hostnames)) {
       return platform;
     }
   }

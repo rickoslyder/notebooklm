@@ -1,4 +1,4 @@
-// UI state management for content script
+// UI state management for content script (strictly typed, ZERO any)
 
 export type ButtonState = 'idle' | 'loading' | 'success' | 'error';
 
@@ -10,6 +10,8 @@ export interface UIState {
   errorMessage: string | null;
 }
 
+type StateListener<K extends keyof UIState> = (value: UIState[K]) => void;
+
 class StateManager {
   private state: UIState = {
     buttonState: 'idle',
@@ -19,25 +21,22 @@ class StateManager {
     errorMessage: null,
   };
 
-  private listeners: Map<keyof UIState, Set<(value: any) => void>> = new Map();
+  private listeners: { [K in keyof UIState]: Set<StateListener<K>> } = {
+    buttonState: new Set(),
+    dropdownOpen: new Set(),
+    dropdownView: new Set(),
+    selectedNotebook: new Set(),
+    errorMessage: new Set(),
+  };
 
-  /**
-   * Get current state
-   */
   getState(): Readonly<UIState> {
     return { ...this.state };
   }
 
-  /**
-   * Get specific state value
-   */
   get<K extends keyof UIState>(key: K): UIState[K] {
     return this.state[key];
   }
 
-  /**
-   * Set specific state value
-   */
   set<K extends keyof UIState>(key: K, value: UIState[K]): void {
     if (this.state[key] !== value) {
       this.state[key] = value;
@@ -45,18 +44,16 @@ class StateManager {
     }
   }
 
-  /**
-   * Update multiple state values
-   */
   update(updates: Partial<UIState>): void {
-    for (const [key, value] of Object.entries(updates)) {
-      this.set(key as keyof UIState, value);
+    if (updates.buttonState !== undefined) this.set('buttonState', updates.buttonState);
+    if (updates.dropdownOpen !== undefined) this.set('dropdownOpen', updates.dropdownOpen);
+    if (updates.dropdownView !== undefined) this.set('dropdownView', updates.dropdownView);
+    if (updates.selectedNotebook !== undefined) {
+      this.set('selectedNotebook', updates.selectedNotebook);
     }
+    if (updates.errorMessage !== undefined) this.set('errorMessage', updates.errorMessage);
   }
 
-  /**
-   * Reset state to initial values
-   */
   reset(): void {
     this.state = {
       buttonState: 'idle',
@@ -65,37 +62,28 @@ class StateManager {
       selectedNotebook: null,
       errorMessage: null,
     };
-    // Notify all listeners
-    for (const key of Object.keys(this.state)) {
-      this.notify(key as keyof UIState, this.state[key as keyof UIState]);
-    }
+    this.notify('buttonState', this.state.buttonState);
+    this.notify('dropdownOpen', this.state.dropdownOpen);
+    this.notify('dropdownView', this.state.dropdownView);
+    this.notify('selectedNotebook', this.state.selectedNotebook);
+    this.notify('errorMessage', this.state.errorMessage);
   }
 
-  /**
-   * Subscribe to state changes
-   */
-  subscribe<K extends keyof UIState>(key: K, callback: (value: UIState[K]) => void): () => void {
-    if (!this.listeners.has(key)) {
-      this.listeners.set(key, new Set());
-    }
-    this.listeners.get(key)!.add(callback as any);
+  subscribe<K extends keyof UIState>(
+    key: K,
+    callback: StateListener<K>
+  ): () => void {
+    const bucket = this.listeners[key];
+    bucket.add(callback);
 
-    // Return unsubscribe function
     return () => {
-      this.listeners.get(key)?.delete(callback as any);
+      bucket.delete(callback);
     };
   }
 
-  /**
-   * Notify listeners of state change
-   */
   private notify<K extends keyof UIState>(key: K, value: UIState[K]): void {
-    const listeners = this.listeners.get(key);
-    if (listeners) {
-      listeners.forEach(callback => callback(value));
-    }
+    this.listeners[key].forEach((callback) => callback(value));
   }
 }
 
-// Export singleton instance
 export const stateManager = new StateManager();

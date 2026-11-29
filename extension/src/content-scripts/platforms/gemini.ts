@@ -60,10 +60,11 @@ export class GeminiPlatform extends BasePlatform {
 
       // Create button if it doesn't exist
       if (!this.button) {
-        this.button = new NotebookLMButton({
+        this.buttonComponent = new NotebookLMButton({
           className: 'mdc-button mat-mdc-button-base mdc-button--unelevated',
           onClick: () => this.handleButtonClick(),
-        }).getElement();
+        });
+        this.button = this.buttonComponent.getElement();
 
         // Create dropdown
         this.dropdown = new NotebookDropdown({

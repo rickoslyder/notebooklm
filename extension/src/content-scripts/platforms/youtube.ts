@@ -78,7 +78,7 @@ export class YouTubePlatform extends BasePlatform {
       const videoTitle = video.querySelector('#video-title')?.textContent?.trim();
       const videoLink = video.querySelector('a#thumbnail')?.getAttribute('href');
 
-      if (videoTitle && videoLink) {
+      if (videoTitle && videoLink && videoLink.startsWith('/') && !videoLink.startsWith('//')) {
         const fullUrl = `https://www.youtube.com${videoLink}`;
         videos.push(`- [${videoTitle}](${fullUrl})`);
       }
@@ -117,7 +117,7 @@ export class YouTubePlatform extends BasePlatform {
       const videoTitle = video.querySelector('#video-title')?.textContent?.trim();
       const videoLink = video.querySelector('a#thumbnail')?.getAttribute('href');
 
-      if (videoTitle && videoLink) {
+      if (videoTitle && videoLink && videoLink.startsWith('/') && !videoLink.startsWith('//')) {
         const fullUrl = `https://www.youtube.com${videoLink.split('&')[0]}`; // Remove extra params
         sources.push({
           type: 'YOUTUBE',
@@ -179,9 +179,12 @@ export class YouTubePlatform extends BasePlatform {
         // Remove button if target is gone
         if (this.button && this.button.parentNode) {
           this.button.parentNode.removeChild(this.button);
-          this.button = null;
-          this.dropdown = null;
         }
+        this.buttonComponent?.destroy();
+        this.buttonComponent = null;
+        this.dropdown?.destroy();
+        this.dropdown = null;
+        this.button = null;
         return;
       }
 
@@ -189,6 +192,10 @@ export class YouTubePlatform extends BasePlatform {
       if (this.button && document.body.contains(this.button)) {
         return; // Button already injected
       }
+
+      // Clean up any stale detached instances before re-creating
+      this.buttonComponent?.destroy();
+      this.dropdown?.destroy();
 
       // Create button container
       const container = document.createElement('div');
@@ -201,10 +208,11 @@ export class YouTubePlatform extends BasePlatform {
         ? 'yt-spec-button-shape-next yt-spec-button-shape-next--tonal yt-spec-button-shape-next--mono yt-spec-button-shape-next--size-m'
         : 'yt-spec-button-shape-next yt-spec-button-shape-next--filled yt-spec-button-shape-next--mono yt-spec-button-shape-next--size-m';
 
-      const button = new NotebookLMButton({
+      this.buttonComponent = new NotebookLMButton({
         className: buttonClasses,
         onClick: () => this.handleButtonClick(),
-      }).getElement();
+      });
+      const button = this.buttonComponent.getElement();
 
       // Create dropdown
       this.dropdown = new NotebookDropdown({

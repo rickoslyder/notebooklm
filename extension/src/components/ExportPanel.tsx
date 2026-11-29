@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileText, File, FileJson, Loader2 } from 'lucide-react';
 import { Button } from './ui/Button';
 import { Select } from './ui/Select';
@@ -15,6 +15,14 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ notebooks }) => {
   const [format, setFormat] = useState<'md' | 'txt' | 'json'>('md');
   const [exporting, setExporting] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const handleExport = async () => {
     if (!selectedNotebook) {
@@ -33,6 +41,7 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ notebooks }) => {
 
     try {
       const result = await exportNotebook(selectedNotebook, notebook.title, format);
+      if (!mountedRef.current) return;
 
       if (result.success) {
         setMessage({
@@ -52,12 +61,15 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ notebooks }) => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setMessage({
         type: 'error',
         text: (error as Error).message,
       });
     } finally {
-      setExporting(false);
+      if (mountedRef.current) {
+        setExporting(false);
+      }
     }
   };
 

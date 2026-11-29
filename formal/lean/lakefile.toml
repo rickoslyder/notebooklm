@@ -1,0 +1,7 @@
+name = "notebooklm_tables"
+defaultTargets = ["NotebooklmTables"]
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_lib]]
+name = "NotebooklmTables"
+moreLeanArgs = ["-DwarningAsError=true"]

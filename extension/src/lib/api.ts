@@ -1,73 +1,125 @@
-import type { Notebook, Source, AddSourceResult, SessionParams } from '../types';
+import type {
+  Notebook,
+  Source,
+  AddSourceResult,
+  SessionParams,
+  SourceDetails,
+} from '../types';
+import {
+  isAllowedYouTubeHost,
+  isSafeHttpUrl,
+  isValidNotebookId,
+} from './security';
+
+interface WizWindow {
+  WIZ_global_data?: {
+    SNlM0e?: string;
+    FdrFJe?: string;
+    cfb2h?: string;
+  };
+}
+
+export function parseBatchResponse(text: string): unknown {
+  const cleaned = text.replace(/^\)\]\}'\s*\n/, '');
+  const lines = cleaned.split('\n').filter((line) => line.trim().length > 0);
+  const jsonChunks: unknown[] = [];
+
+  for (const line of lines) {
+    if (/^\d+$/.test(line.trim())) {
+      continue;
+    }
+    try {
+      jsonChunks.push(JSON.parse(line));
+    } catch {
+      // Not JSON, skip
+    }
+  }
+
+  for (const chunk of jsonChunks) {
+    if (Array.isArray(chunk)) {
+      for (const item of chunk) {
+        if (Array.isArray(item) && item[0] === 'wrb.fr' && typeof item[2] === 'string') {
+          try {
+            return JSON.parse(item[2]);
+          } catch {
+            return null;
+          }
+        }
+      }
+    }
+  }
+
+  return jsonChunks[0] ?? null;
+}
 
 export class NotebookLMClient {
   private baseURL = 'https://notebooklm.google.com';
   private batchExecuteURL = '/_/LabsTailwindUi/data/batchexecute';
   private sessionParams: SessionParams | null = null;
-  private selectedAccount: string = ''; // For multi-account support
+  private selectedAccount: string = '';
 
   async extractSessionParams(): Promise<SessionParams> {
     if (this.sessionParams) {
       return this.sessionParams;
     }
 
-    try {
-      const tabs = await chrome.tabs.query({
-        url: 'https://notebooklm.google.com/*',
+    const tabs = await chrome.tabs.query({
+      url: 'https://notebooklm.google.com/*',
+    });
+
+    if (tabs.length === 0 || tabs[0].id === undefined) {
+      throw new Error(
+        'NotebookLM tab not found. Please open notebooklm.google.com in a tab first.'
+      );
+    }
+
+    const tabId = tabs[0].id;
+    let attempts = 0;
+    let params: SessionParams | null = null;
+
+    while (attempts < 3) {
+      attempts++;
+
+      const results = await chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        func: () => {
+          const win = window as unknown as WizWindow;
+          const wizData = win.WIZ_global_data || {};
+          return {
+            at: typeof wizData.SNlM0e === 'string' ? wizData.SNlM0e : '',
+            sid: typeof wizData.FdrFJe === 'string' ? wizData.FdrFJe : '',
+            bl:
+              typeof wizData.cfb2h === 'string' && wizData.cfb2h.length > 0
+                ? wizData.cfb2h
+                : 'boq_labs-tailwind-frontend_20241030.03_p0',
+            hasWizData: Boolean(win.WIZ_global_data),
+            url: window.location.href,
+          };
+        },
       });
 
-      if (tabs.length === 0) {
-        throw new Error('NotebookLM tab not found. Please open notebooklm.google.com in a tab first.');
+      params = (results[0]?.result as SessionParams | undefined) ?? null;
+      if (params?.at && params?.sid) {
+        break;
       }
 
-      const tab = tabs[0];
-      let attempts = 0;
-      let params: SessionParams | null = null;
-
-      while (attempts < 3) {
-        attempts++;
-
-        const results = await chrome.scripting.executeScript({
-          target: { tabId: tab.id! },
-          world: 'MAIN',
-          func: () => {
-            const wizData = (window as any).WIZ_global_data || {};
-            return {
-              at: wizData.SNlM0e || '',
-              sid: wizData.FdrFJe || '',
-              bl: wizData.cfb2h || 'boq_labs-tailwind-frontend_20241030.03_p0',
-              hasWizData: !!(window as any).WIZ_global_data,
-              url: window.location.href,
-            };
-          },
-        });
-
-        params = results[0].result as SessionParams;
-
-        if (params.at && params.sid) {
-          break;
-        }
-
-        if (attempts < 3) {
-          await new Promise((resolve) => setTimeout(resolve, attempts * 500));
-        }
+      if (attempts < 3) {
+        await new Promise((resolve) => setTimeout(resolve, attempts * 500));
       }
+    }
 
-      if (!params || !params.at || !params.sid) {
-        throw new Error(
-          'Session data not loaded yet. Please:\n' +
+    if (!params || !params.at || !params.sid) {
+      throw new Error(
+        'Session data not loaded yet. Please:\n' +
           '1. Open a notebook (not just the home page)\n' +
           '2. Wait for it to fully load\n' +
           '3. Try the extension again'
-        );
-      }
-
-      this.sessionParams = params;
-      return this.sessionParams;
-    } catch (error) {
-      console.error('[API] Session extraction failed:', error);
-      throw error;
+      );
     }
+
+    this.sessionParams = params;
+    return this.sessionParams;
   }
 
   private buildBatchURL(rpcId: string, sourcePath: string, reqId = 1): string {
@@ -79,59 +131,48 @@ export class NotebookLMClient {
     const params = new URLSearchParams({
       rpcids: rpcId,
       'source-path': sourcePath,
-      bl: bl,
+      bl,
       'f.sid': sid,
       hl: 'en',
       _reqid: String(reqId),
       rt: 'c',
     });
 
-    // Add authuser if multi-account is configured
-    if (this.selectedAccount) {
+    if (this.selectedAccount && /^\d{1,3}$/.test(this.selectedAccount)) {
       params.append('authuser', this.selectedAccount);
     }
 
     return `${this.batchExecuteURL}?${params}`;
   }
 
-  private parseResponse(text: string): any {
-    let cleaned = text.replace(/^\)\]\}'\s*\n/, '');
-    const lines = cleaned.split('\n').filter((line) => line.trim());
-    const jsonChunks: any[] = [];
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (/^\d+$/.test(line)) {
-        continue;
+  private validateSource(source: Source): void {
+    if (source.type === 'URL') {
+      if (!source.url || !isSafeHttpUrl(source.url)) {
+        throw new Error('Invalid HTTP/HTTPS source URL');
       }
-
-      try {
-        const parsed = JSON.parse(line);
-        jsonChunks.push(parsed);
-      } catch (e) {
-        // Not JSON, skip
+    } else if (source.type === 'YOUTUBE') {
+      if (!source.url || !isSafeHttpUrl(source.url)) {
+        throw new Error('Invalid YouTube URL');
       }
+      const parsed = new URL(source.url);
+      if (!isAllowedYouTubeHost(parsed.hostname)) {
+        throw new Error('URL is not an allowlisted YouTube host');
+      }
+    } else if (source.type === 'TEXT') {
+      if (!source.content || source.content.length === 0) {
+        throw new Error('Text source content is required');
+      }
+    } else {
+      throw new Error('Unknown source type');
     }
-
-    for (const chunk of jsonChunks) {
-      if (Array.isArray(chunk)) {
-        for (const item of chunk) {
-          if (Array.isArray(item) && item[0] === 'wrb.fr' && item[2]) {
-            return JSON.parse(item[2]);
-          }
-        }
-      }
-    }
-
-    return jsonChunks[0] || null;
   }
 
   private async request(
     rpcId: string,
-    data: any,
+    data: unknown,
     sourcePath = '/',
-    reqId = Math.floor(Math.random() * 1000000)
-  ): Promise<any> {
+    reqId = Math.floor(Math.random() * 1_000_000)
+  ): Promise<unknown> {
     await this.extractSessionParams();
 
     if (!this.sessionParams) {
@@ -144,7 +185,7 @@ export class NotebookLMClient {
 
     const body = new URLSearchParams({
       'f.req': JSON.stringify(requestData),
-      at: at,
+      at,
     });
 
     const url = this.buildBatchURL(rpcId, sourcePath, reqId);
@@ -153,29 +194,32 @@ export class NotebookLMClient {
       url: 'https://notebooklm.google.com/*',
     });
 
-    if (tabs.length === 0) {
+    if (tabs.length === 0 || tabs[0].id === undefined) {
       throw new Error('NotebookLM tab not found');
     }
 
-    const tab = tabs[0];
-
     const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id! },
+      target: { tabId: tabs[0].id },
       world: 'MAIN',
-      func: async (url: string, bodyString: string) => {
+      func: async (reqUrl: string, bodyString: string) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30_000);
         try {
-          const response = await fetch(url, {
+          const response = await fetch(reqUrl, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
             },
             body: bodyString,
             credentials: 'include',
+            redirect: 'manual',
+            signal: controller.signal,
           });
 
           if (!response.ok) {
             return {
               success: false,
+              status: response.status,
               error: `Request failed: ${response.status}`,
             };
           }
@@ -183,49 +227,65 @@ export class NotebookLMClient {
           const text = await response.text();
           return {
             success: true,
-            text: text,
+            status: response.status,
+            text,
           };
         } catch (error) {
           return {
             success: false,
-            error: (error as Error).message,
+            error: error instanceof Error ? error.message : String(error),
           };
+        } finally {
+          clearTimeout(timer);
         }
       },
       args: [url, body.toString()],
     });
 
-    const result = results[0].result as { success: boolean; text?: string; error?: string };
+    const result = results[0]?.result as
+      | { success: boolean; status?: number; text?: string; error?: string }
+      | undefined;
 
-    if (!result.success) {
-      throw new Error(result.error);
+    if (!result?.success) {
+      if (result?.status === 401 || result?.status === 403) {
+        this.clearSession();
+      }
+      throw new Error(result?.error || 'NotebookLM request failed');
     }
 
-    return this.parseResponse(result.text!);
+    return parseBatchResponse(result.text ?? '');
   }
 
   async listNotebooks(): Promise<Notebook[]> {
     const data = [null, 1, null, [2]];
     const result = await this.request('wXbhsf', data, '/');
 
-    if (result && result[0] && Array.isArray(result[0])) {
-      const notebooks = result[0];
-      return notebooks.map((nb: any) => ({
-        id: nb[2],
-        title: nb[0] || 'Untitled Notebook',
-        emoji: nb[3] || '',
-        raw: nb,
-      }));
+    if (Array.isArray(result) && Array.isArray(result[0])) {
+      const notebooks = result[0] as unknown[];
+      return notebooks
+        .filter((nb): nb is unknown[] => Array.isArray(nb) && typeof nb[2] === 'string')
+        .map((nb) => ({
+          id: String(nb[2]),
+          title: typeof nb[0] === 'string' && nb[0].length > 0 ? nb[0] : 'Untitled Notebook',
+          emoji: typeof nb[3] === 'string' ? nb[3] : '',
+          raw: nb,
+        }));
     }
 
     return [];
   }
 
   async createNotebook(title = ''): Promise<Notebook> {
-    const data = [title, null, null, [2], [1, null, null, null, null, null, null, null, null, null, [1]]];
+    const data = [
+      title,
+      null,
+      null,
+      [2],
+      [1, null, null, null, null, null, null, null, null, null, [1]],
+    ];
     const result = await this.request('CCqFvf', data, '/');
 
-    if (result && result.length > 2) {
+    if (Array.isArray(result) && result.length > 2 && typeof result[2] === 'string') {
       return {
         id: result[2],
         title: title || 'Untitled Notebook',
@@ -237,10 +297,14 @@ export class NotebookLMClient {
   }
 
   async addSource(notebookId: string, source: Source): Promise<AddSourceResult> {
-    let sourceData: any;
-    const sourcePath = `/notebook/${notebookId}`;
+    if (!isValidNotebookId(notebookId)) {
+      throw new Error('Invalid notebook ID');
+    }
+    this.validateSource(source);
 
-    // Use proven formats from YouTube-to-NotebookLM extension
+    let sourceData: unknown;
+    const sourcePath = `/notebook/${encodeURIComponent(notebookId)}`;
+
     if (source.type === 'URL') {
       sourceData = [
         [[null, null, [source.url]]],
@@ -255,24 +319,26 @@ export class NotebookLMClient {
         [2],
         [1, null, null, null, null, null, null, null, null, null, [1]],
       ];
-    } else if (source.type === 'YOUTUBE') {
-      // YouTube uses special format with 8 elements
+    } else {
       sourceData = [
         [[null, null, null, null, null, null, null, [source.url]]],
         notebookId,
         [2],
         [1, null, null, null, null, null, null, null, null, null, [1]],
       ];
-    } else {
-      throw new Error('Unknown source type');
     }
 
     const result = await this.request('izAoDd', sourceData, sourcePath);
 
-    if (result && result[0] && result[0][0]) {
+    if (
+      Array.isArray(result) &&
+      Array.isArray(result[0]) &&
+      Array.isArray(result[0][0]) &&
+      typeof result[0][0][0] === 'string'
+    ) {
       return {
         id: result[0][0][0],
-        title: result[0][1],
+        title: typeof result[0][1] === 'string' ? result[0][1] : source.title || source.url || 'Source',
         status: 'added',
       };
     }
@@ -280,25 +346,34 @@ export class NotebookLMClient {
     throw new Error('Failed to add source');
   }
 
-  /**
-   * Add multiple sources in a single batch request (much faster for bulk imports)
-   * This is how YouTube-to-NotebookLM does it - all sources in one API call
-   */
-  async addSourcesBulk(notebookId: string, sources: Source[]): Promise<{ success: boolean; total: number; errors?: string[] }> {
-    const sourcePath = `/notebook/${notebookId}`;
+  async addSourcesBulk(
+    notebookId: string,
+    sources: Source[]
+  ): Promise<{ success: boolean; total: number; errors?: string[] }> {
+    if (!isValidNotebookId(notebookId)) {
+      return { success: false, total: sources.length, errors: ['Invalid notebook ID'] };
+    }
+    if (sources.length === 0 || sources.length > 50) {
+      return {
+        success: false,
+        total: sources.length,
+        errors: ['Bulk source count must be between 1 and 50'],
+      };
+    }
 
-    // Build sources array
-    const sourcesArray = sources.map(source => {
+    for (const source of sources) {
+      this.validateSource(source);
+    }
+
+    const sourcePath = `/notebook/${encodeURIComponent(notebookId)}`;
+    const sourcesArray = sources.map((source) => {
       if (source.type === 'URL') {
         return [null, null, [source.url]];
-      } else if (source.type === 'TEXT') {
-        return [null, [source.title || 'Pasted Text', source.content], null, 2];
-      } else if (source.type === 'YOUTUBE') {
-        // YouTube uses special format with 8 elements
-        return [null, null, null, null, null, null, null, [source.url]];
-      } else {
-        throw new Error('Unknown source type');
       }
+      if (source.type === 'TEXT') {
+        return [null, [source.title || 'Pasted Text', source.content], null, 2];
+      }
+      return [null, null, null, null, null, null, null, [source.url]];
     });
 
     const sourceData = [
@@ -310,118 +385,101 @@ export class NotebookLMClient {
 
     try {
       const result = await this.request('izAoDd', sourceData, sourcePath);
-
-      // Check if request succeeded
-      if (result && result[0]) {
-        return {
-          success: true,
-          total: sources.length
-        };
+      if (Array.isArray(result) && result[0]) {
+        return { success: true, total: sources.length };
       }
-
       throw new Error('Failed to add sources');
     } catch (error) {
       return {
         success: false,
         total: sources.length,
-        errors: [(error as Error).message]
+        errors: [error instanceof Error ? error.message : String(error)],
       };
     }
   }
 
   getNotebookURL(notebookId: string): string {
-    return `${this.baseURL}/notebook/${notebookId}`;
+    if (!isValidNotebookId(notebookId)) {
+      throw new Error('Invalid notebook ID');
+    }
+    return `${this.baseURL}/notebook/${encodeURIComponent(notebookId)}`;
   }
 
   async deleteNotebook(notebookId: string): Promise<boolean> {
-    try {
-      const data = [[notebookId], [2]];
-      const result = await this.request('WWINqb', data, '/');
-
-      console.log('[API] Delete notebook result:', result);
-
-      // Check for success indicators in the response
-      // Result structure may vary, but typically returns success data
-      return result !== null && result !== undefined;
-    } catch (error) {
-      console.error('[API] Failed to delete notebook:', error);
-      throw error;
+    if (!isValidNotebookId(notebookId)) {
+      throw new Error('Invalid notebook ID');
     }
+    const data = [[notebookId], [2]];
+    const result = await this.request('WWINqb', data, '/');
+    return result !== null && result !== undefined;
   }
 
-  async getNotebookSources(notebookId: string): Promise<any[]> {
+  async getNotebookSources(notebookId: string): Promise<SourceDetails[]> {
+    if (!isValidNotebookId(notebookId)) {
+      throw new Error('Invalid notebook ID');
+    }
     const data = [notebookId, null, [2]];
-    const sourcePath = `/notebook/${notebookId}`;
+    const sourcePath = `/notebook/${encodeURIComponent(notebookId)}`;
     const result = await this.request('rLM1Ne', data, sourcePath);
 
-    if (result && result[0] && Array.isArray(result[0][1])) {
-      const sources = result[0][1];
-      return sources.map((source: any) => ({
-        id: source[0]?.[0],
-        name: source[1] || 'Untitled Source',
-        type: this.determineSourceType(source),
-        raw: source,
-      }));
+    if (Array.isArray(result) && Array.isArray(result[0]) && Array.isArray(result[0][1])) {
+      const sources = result[0][1] as unknown[];
+      return sources
+        .filter((source): source is unknown[] => Array.isArray(source))
+        .map((source) => {
+          const idArr = Array.isArray(source[0]) ? source[0] : [];
+          return {
+            id: typeof idArr[0] === 'string' ? idArr[0] : '',
+            name:
+              typeof source[1] === 'string' && source[1].length > 0
+                ? source[1]
+                : 'Untitled Source',
+            type: this.determineSourceType(source),
+            raw: source,
+          };
+        });
     }
 
     return [];
   }
 
-  private determineSourceType(source: any): 'URL' | 'TEXT' | 'YOUTUBE' {
-    // This is a best-effort attempt to determine type from the source data
-    // May need adjustment based on actual API responses
+  private determineSourceType(source: unknown[]): 'URL' | 'TEXT' | 'YOUTUBE' {
     if (source[7]) return 'YOUTUBE';
-    if (source[0]?.[2]) return 'URL';
-    if (source[1]) return 'TEXT';
+    if (Array.isArray(source[0]) && source[0][2]) return 'URL';
+    if (typeof source[1] === 'string' && source[1].length > 0) return 'TEXT';
     return 'URL';
   }
 
-  /**
-   * Poll notebook status to check if sources are done processing
-   * Returns true if ready, false if still processing
-   */
   async pollNotebookStatus(notebookId: string): Promise<boolean> {
+    if (!isValidNotebookId(notebookId)) return false;
     try {
       const data = [notebookId, null, [2]];
-      const sourcePath = `/notebook/${notebookId}`;
+      const sourcePath = `/notebook/${encodeURIComponent(notebookId)}`;
       const result = await this.request('rLM1Ne', data, sourcePath);
-
-      // If we get a valid response with sources, notebook is ready
-      return !!(result && result[0]);
+      return Boolean(Array.isArray(result) && result[0]);
     } catch {
       return false;
     }
   }
 
-  /**
-   * Get source limit for current account
-   * Returns -1 for Plus tier, 300 for Free tier
-   */
   async getSourceLimit(): Promise<number> {
     try {
       const data = [[[[null, '1', 627], null, 1]]];
       const result = await this.request('ozz5Z', data, '/');
-
-      // Check response for Plus icon indicator
       const responseStr = JSON.stringify(result);
       const hasPlus = responseStr.includes('notebooklm_plus_icon');
-
-      return hasPlus ? -1 : 300; // -1 means unlimited (Plus), 300 is free tier limit
+      return hasPlus ? -1 : 300;
     } catch {
-      return 300; // Default to free tier limit on error
+      return 300;
     }
   }
 
-  /**
-   * Set the account index for multi-account support
-   */
   setAccount(accountIndex: string): void {
-    this.selectedAccount = accountIndex;
+    if (accountIndex === '' || /^\d{1,3}$/.test(accountIndex)) {
+      this.selectedAccount = accountIndex;
+    }
   }
 
-  /**
-   * Get current selected account index
-   */
   getAccount(): string {
     return this.selectedAccount;
   }
@@ -429,7 +487,7 @@ export class NotebookLMClient {
   async isLoggedIn(): Promise<boolean> {
     try {
       await this.extractSessionParams();
-      return !!(this.sessionParams?.at && this.sessionParams?.sid);
+      return Boolean(this.sessionParams?.at && this.sessionParams?.sid);
     } catch {
       return false;
     }

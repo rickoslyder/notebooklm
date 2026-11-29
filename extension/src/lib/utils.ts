@@ -1,55 +1,51 @@
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { isAllowedYouTubeHost, isSafeHttpUrl } from './security';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
 export function isValidURL(url: string): boolean {
-  try {
-    new URL(url);
-    return true;
-  } catch {
-    return false;
-  }
+  return isSafeHttpUrl(url);
 }
 
 export function isYouTubeURL(url: string): boolean {
+  if (!isSafeHttpUrl(url)) return false;
   try {
     const urlObj = new URL(url);
-    return (
-      urlObj.hostname === 'www.youtube.com' ||
-      urlObj.hostname === 'youtube.com' ||
-      urlObj.hostname === 'youtu.be' ||
-      urlObj.hostname === 'm.youtube.com'
-    );
+    return isAllowedYouTubeHost(urlObj.hostname);
   } catch {
     return false;
   }
 }
 
 export function extractYouTubeVideoId(url: string): string | null {
+  if (!isSafeHttpUrl(url)) return null;
   try {
     const urlObj = new URL(url);
-
-    // Handle youtu.be short links
-    if (urlObj.hostname === 'youtu.be') {
-      return urlObj.pathname.slice(1);
+    const host = urlObj.hostname.toLowerCase();
+    if (!isAllowedYouTubeHost(host)) {
+      return null;
     }
 
-    // Handle youtube.com links
-    if (urlObj.hostname.includes('youtube.com')) {
-      return urlObj.searchParams.get('v');
+    if (host === 'youtu.be') {
+      const id = urlObj.pathname.slice(1).split('/')[0];
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
     }
 
-    return null;
+    const v = urlObj.searchParams.get('v');
+    return v && /^[a-zA-Z0-9_-]{11}$/.test(v) ? v : null;
   } catch {
     return null;
   }
 }
 
 export function parseURLList(text: string): string[] {
-  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const lines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
   return lines.filter((line) => isValidURL(line));
 }
 
@@ -63,7 +59,7 @@ export function formatDate(date: Date): string {
 }
 
 export function truncate(str: string, length: number): string {
-  return str.length > length ? str.slice(0, length) + '...' : str;
+  return str.length > length ? `${str.slice(0, length)}...` : str;
 }
 
 export async function getCurrentTab(): Promise<chrome.tabs.Tab> {
@@ -76,7 +72,7 @@ export async function getCurrentTab(): Promise<chrome.tabs.Tab> {
 
 export async function getAllTabs(): Promise<chrome.tabs.Tab[]> {
   const tabs = await chrome.tabs.query({});
-  return tabs.filter((tab) => tab.url?.startsWith('http'));
+  return tabs.filter((tab) => typeof tab.url === 'string' && isSafeHttpUrl(tab.url));
 }
 
 export function sleep(ms: number): Promise<void> {

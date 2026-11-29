@@ -1,230 +1,132 @@
 /**
  * Bulk Import Utilities
  *
- * Utilities for importing content from RSS feeds and other bulk sources.
- * Based on the Chrome extension implementation.
+ * Parses RSS/Atom feeds safely using primitives/http-safe.ts (zero raw fetch,
+ * SSRF/redirect/timeout/byte-cap protected) and filters extracted item links
+ * against core/security-policy.ts.
  */
 
+import type { Page } from "patchright";
 import { JSDOM } from "jsdom";
 import type { BulkImportItem } from "../api/types.js";
 import { isYouTubeVideo } from "./youtube-parser.js";
 import { log } from "./logger.js";
+import { safeFetchText } from "../primitives/http-safe.js";
+import {
+  SECURITY_LIMITS,
+  validateUrlForProfile,
+} from "../core/security-policy.js";
 
-/**
- * Parse RSS/Atom feed and extract article URLs
- */
-export async function parseRSSFeed(feedUrl: string): Promise<BulkImportItem[]> {
-  log.info(`📰 Parsing RSS feed: ${feedUrl}`);
-
-  try {
-    const response = await fetch(feedUrl);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch RSS feed: ${response.statusText}`);
-    }
-
-    const text = await response.text();
-
-    // Parse XML using JSDOM
-    const dom = new JSDOM(text, { contentType: "text/xml" });
-    const doc = dom.window.document;
-
-    // Check for parsing errors
-    const parserError = doc.querySelector("parsererror");
-    if (parserError) {
-      throw new Error("Failed to parse feed XML. Invalid format.");
-    }
-
-    // Detect feed type (RSS or Atom)
-    const isAtom = doc.querySelector("feed") !== null;
-
-    let items: BulkImportItem[];
-
-    if (isAtom) {
-      items = parseAtomFeed(doc);
-    } else {
-      items = parseRSSItems(doc);
-    }
-
-    if (items.length === 0) {
-      throw new Error("No items found in feed.");
-    }
-
-    log.success(`✅ Extracted ${items.length} items from feed`);
-    return items;
-  } catch (error) {
-    log.error(`❌ Failed to parse RSS feed: ${error}`);
-    throw error;
-  }
+function truncate(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
+  return `${text.substring(0, maxLength)}...`;
 }
 
-/**
- * Parse RSS 2.0 feed items
- */
-function parseRSSItems(doc: globalThis.Document): BulkImportItem[] {
+function parseRSSItems(doc: Document): BulkImportItem[] {
   const items: BulkImportItem[] = [];
   const itemElements = doc.querySelectorAll("item");
 
   itemElements.forEach((item: Element, index: number) => {
+    if (items.length >= SECURITY_LIMITS.maxRssItems) return;
+
     const title = item.querySelector("title")?.textContent?.trim() || "Untitled";
     const link = item.querySelector("link")?.textContent?.trim();
     const description = item.querySelector("description")?.textContent?.trim();
 
-    if (link) {
-      items.push({
-        id: `rss-${index}`,
-        title,
-        url: link,
-        type: isYouTubeVideo(link) ? "YOUTUBE" : "URL",
-        description: description ? truncate(description, 200) : undefined,
-        selected: false,
-      });
-    }
+    if (!link) return;
+    const urlCheck = validateUrlForProfile(link, "public_http_or_https");
+    if (!urlCheck.ok || !urlCheck.normalizedUrl) return;
+
+    items.push({
+      id: `rss-${index}`,
+      title,
+      url: urlCheck.normalizedUrl,
+      type: isYouTubeVideo(urlCheck.normalizedUrl) ? "YOUTUBE" : "URL",
+      description: description ? truncate(description, 200) : undefined,
+      selected: false,
+    });
   });
 
   return items;
 }
 
-/**
- * Parse Atom feed entries
- */
-function parseAtomFeed(doc: globalThis.Document): BulkImportItem[] {
+function parseAtomFeed(doc: Document): BulkImportItem[] {
   const items: BulkImportItem[] = [];
   const entries = doc.querySelectorAll("entry");
 
   entries.forEach((entry: Element, index: number) => {
+    if (items.length >= SECURITY_LIMITS.maxRssItems) return;
+
     const title = entry.querySelector("title")?.textContent?.trim() || "Untitled";
-    const link = entry.querySelector("link")?.getAttribute("href");
+    const link = entry.querySelector("link")?.getAttribute("href")?.trim();
     const summary = entry.querySelector("summary")?.textContent?.trim();
 
-    if (link) {
-      items.push({
-        id: `atom-${index}`,
-        title,
-        url: link,
-        type: isYouTubeVideo(link) ? "YOUTUBE" : "URL",
-        description: summary ? truncate(summary, 200) : undefined,
-        selected: false,
-      });
-    }
+    if (!link) return;
+    const urlCheck = validateUrlForProfile(link, "public_http_or_https");
+    if (!urlCheck.ok || !urlCheck.normalizedUrl) return;
+
+    items.push({
+      id: `atom-${index}`,
+      title,
+      url: urlCheck.normalizedUrl,
+      type: isYouTubeVideo(urlCheck.normalizedUrl) ? "YOUTUBE" : "URL",
+      description: summary ? truncate(summary, 200) : undefined,
+      selected: false,
+    });
   });
 
   return items;
 }
 
 /**
- * Parse RSS feed using browser context
- * This is used when we need to fetch from within the MCP browser session
+ * Pure XML parser for RSS 2.0 and Atom 1.0 feeds (exported for offline unit/fuzz tests).
  */
-export async function parseRSSFeedInBrowser(
-  page: any,
-  feedUrl: string
-): Promise<BulkImportItem[]> {
-  log.info(`📰 Parsing RSS feed in browser: ${feedUrl}`);
+export function parseFeedXml(xmlText: string): BulkImportItem[] {
+  const dom = new JSDOM(xmlText, { contentType: "text/xml" });
+  const doc = dom.window.document;
 
-  try {
-    const result = await page.evaluate(async (url: string) => {
-      try {
-        const response = await fetch(url);
-        if (!response.ok) {
-          return { success: false, error: `Fetch failed: ${response.status}` };
-        }
-
-        const text = await response.text();
-
-        // Parse XML
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(text, "text/xml");
-
-        // Check for parsing errors
-        const parserError = doc.querySelector("parsererror");
-        if (parserError) {
-          return { success: false, error: "Invalid XML format" };
-        }
-
-        // Detect feed type
-        const isAtom = doc.querySelector("feed") !== null;
-
-        const items: Array<{
-          id: string;
-          title: string;
-          url: string;
-          description?: string;
-        }> = [];
-
-        if (isAtom) {
-          // Atom feed
-          const entries = doc.querySelectorAll("entry");
-          entries.forEach((entry: Element, index: number) => {
-            const title =
-              entry.querySelector("title")?.textContent?.trim() || "Untitled";
-            const link = entry.querySelector("link")?.getAttribute("href");
-            const summary = entry.querySelector("summary")?.textContent?.trim();
-
-            if (link) {
-              items.push({
-                id: `atom-${index}`,
-                title,
-                url: link,
-                description: summary?.substring(0, 200),
-              });
-            }
-          });
-        } else {
-          // RSS feed
-          const itemElements = doc.querySelectorAll("item");
-          itemElements.forEach((item: Element, index: number) => {
-            const title =
-              item.querySelector("title")?.textContent?.trim() || "Untitled";
-            const link = item.querySelector("link")?.textContent?.trim();
-            const description = item
-              .querySelector("description")
-              ?.textContent?.trim();
-
-            if (link) {
-              items.push({
-                id: `rss-${index}`,
-                title,
-                url: link,
-                description: description?.substring(0, 200),
-              });
-            }
-          });
-        }
-
-        return { success: true, items };
-      } catch (error) {
-        return { success: false, error: (error as Error).message };
-      }
-    }, feedUrl);
-
-    if (!result.success) {
-      throw new Error(result.error);
-    }
-
-    // Convert to BulkImportItem with type detection
-    const items: BulkImportItem[] = result.items.map(
-      (item: { id: string; title: string; url: string; description?: string }) => ({
-        id: item.id,
-        title: item.title,
-        url: item.url,
-        type: isYouTubeVideo(item.url) ? ("YOUTUBE" as const) : ("URL" as const),
-        description: item.description,
-        selected: false,
-      })
-    );
-
-    log.success(`✅ Extracted ${items.length} items from feed`);
-    return items;
-  } catch (error) {
-    log.error(`❌ Failed to parse RSS feed: ${error}`);
-    throw error;
+  const parserError = doc.querySelector("parsererror");
+  if (parserError) {
+    throw new Error("Failed to parse feed XML. Invalid format.");
   }
+
+  const isAtom = doc.querySelector("feed") !== null;
+  const items = isAtom ? parseAtomFeed(doc) : parseRSSItems(doc);
+
+  if (items.length === 0) {
+    throw new Error("No valid public HTTP/HTTPS items found in feed.");
+  }
+
+  return items;
 }
 
 /**
- * Helper: Truncate text
+ * Fetch and parse an RSS/Atom feed via hardened http-safe primitive.
  */
-function truncate(text: string, maxLength: number): string {
-  if (text.length <= maxLength) return text;
-  return text.substring(0, maxLength) + "...";
+export async function parseRSSFeed(
+  feedUrl: string,
+  fetchImpl?: typeof fetch
+): Promise<BulkImportItem[]> {
+  log.info(`📰 Parsing RSS feed: ${feedUrl}`);
+
+  const response = await safeFetchText(feedUrl, {
+    profile: "public_https",
+    fetchImpl,
+  });
+
+  const items = parseFeedXml(response.text);
+  log.success(`✅ Extracted ${items.length} items from feed`);
+  return items;
+}
+
+/**
+ * Compatibility wrapper: fetches RSS/Atom feeds via hardened Node-side http-safe
+ * rather than executing untrusted cross-origin fetches inside the authenticated
+ * NotebookLM browser page.
+ */
+export async function parseRSSFeedInBrowser(
+  _page: Page,
+  feedUrl: string
+): Promise<BulkImportItem[]> {
+  return parseRSSFeed(feedUrl);
 }

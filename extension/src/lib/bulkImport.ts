@@ -1,7 +1,7 @@
-// Advanced Bulk Import Utilities
-// Browser tabs, YouTube playlists, RSS feeds, and page links extraction
+// Advanced Bulk Import Utilities (hardened URL validation, timeouts, no raw unsafe schemes)
 
-import { isYouTubeVideo } from './youtube';
+import { isYouTubeVideo, extractPlaylistId } from './youtube';
+import { isSafeHttpUrl, isSafeHttpsUrl, readResponseTextWithCap } from './security';
 
 export interface BulkImportItem {
   id: string;
@@ -13,49 +13,80 @@ export interface BulkImportItem {
   selected?: boolean;
 }
 
-/**
- * Get all open browser tabs
- * Requires optional 'tabs' permission
- */
-export async function getBrowserTabs(): Promise<BulkImportItem[]> {
+const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
+const MAX_FEED_ITEMS = 200;
+const MAX_BULK_RESPONSE_BYTES = 10 * 1024 * 1024; // 10 MiB
+
+async function fetchTextWithTimeout(
+  url: string,
+  timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
+  maxBytes: number = MAX_BULK_RESPONSE_BYTES
+): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    // Check if we have tabs permission
-    const hasPermission = await chrome.permissions.contains({
-      permissions: ['tabs']
+    const response = await fetch(url, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: controller.signal,
     });
-
-    if (!hasPermission) {
-      throw new Error('Tabs permission not granted. Please enable in extension settings.');
+    if (
+      response.type === 'opaqueredirect' ||
+      (response.status >= 300 && response.status < 400)
+    ) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Ignore cancel error
+      }
+      throw new Error(`Unexpected redirect status ${response.status}`);
     }
-
-    // Get all tabs
-    const tabs = await chrome.tabs.query({});
-
-    // Filter and map to BulkImportItem
-    return tabs
-      .filter(tab => tab.url && (tab.url.startsWith('http://') || tab.url.startsWith('https://')))
-      .filter(tab => !tab.url!.startsWith('chrome://') && !tab.url!.startsWith('chrome-extension://'))
-      .map(tab => ({
-        id: tab.id!.toString(),
-        title: tab.title || 'Untitled',
-        url: tab.url!,
-        type: isYouTubeVideo(tab.url!) ? 'YOUTUBE' : 'URL',
-        favicon: tab.favIconUrl,
-        selected: false
-      }));
-  } catch (error) {
-    console.error('[BulkImport] Failed to get browser tabs:', error);
-    throw error;
+    if (!response.ok) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Ignore cancel error
+      }
+      throw new Error(`Request failed with status ${response.status}`);
+    }
+    return await readResponseTextWithCap(response, maxBytes);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-/**
- * Request tabs permission if not granted
- */
+export async function getBrowserTabs(): Promise<BulkImportItem[]> {
+  const hasPermission = await chrome.permissions.contains({
+    permissions: ['tabs'],
+  });
+
+  if (!hasPermission) {
+    throw new Error('Tabs permission not granted. Please enable in extension settings.');
+  }
+
+  const tabs = await chrome.tabs.query({});
+
+  return tabs
+    .filter(
+      (tab): tab is chrome.tabs.Tab & { id: number; url: string } =>
+        typeof tab.id === 'number' &&
+        typeof tab.url === 'string' &&
+        isSafeHttpUrl(tab.url)
+    )
+    .map((tab) => ({
+      id: tab.id.toString(),
+      title: tab.title || 'Untitled',
+      url: tab.url,
+      type: isYouTubeVideo(tab.url) ? 'YOUTUBE' : 'URL',
+      favicon: tab.favIconUrl && isSafeHttpUrl(tab.favIconUrl) ? tab.favIconUrl : undefined,
+      selected: false,
+    }));
+}
+
 export async function requestTabsPermission(): Promise<boolean> {
   try {
     return await chrome.permissions.request({
-      permissions: ['tabs']
+      permissions: ['tabs'],
     });
   } catch (error) {
     console.error('[BulkImport] Failed to request tabs permission:', error);
@@ -63,83 +94,101 @@ export async function requestTabsPermission(): Promise<boolean> {
   }
 }
 
-/**
- * Parse YouTube playlist URL and extract all video URLs
- */
 export async function parseYouTubePlaylist(playlistUrl: string): Promise<BulkImportItem[]> {
-  try {
-    // Validate playlist URL
-    const url = new URL(playlistUrl);
-    const playlistId = url.searchParams.get('list');
-
-    if (!playlistId) {
-      throw new Error('Invalid YouTube playlist URL. Must contain a "list" parameter.');
-    }
-
-    // Fetch playlist page
-    const response = await fetch(playlistUrl);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch playlist: ${response.statusText}`);
-    }
-
-    const html = await response.text();
-
-    // Extract video data from page
-    // YouTube embeds video data in ytInitialData script tag
-    const videos = extractYouTubeVideos(html);
-
-    if (videos.length === 0) {
-      throw new Error('No videos found in playlist. The playlist may be private or empty.');
-    }
-
-    // Map to BulkImportItem
-    return videos.map((video, index) => ({
-      id: video.id,
-      title: video.title || `Video ${index + 1}`,
-      url: `https://www.youtube.com/watch?v=${video.id}`,
-      type: 'YOUTUBE',
-      description: `From playlist: ${playlistId}`,
-      selected: false
-    }));
-  } catch (error) {
-    console.error('[BulkImport] Failed to parse YouTube playlist:', error);
-    throw error;
+  if (!isSafeHttpsUrl(playlistUrl)) {
+    throw new Error('Playlist URL must be an HTTPS YouTube URL.');
   }
+  const playlistId = extractPlaylistId(playlistUrl);
+  if (!playlistId) {
+    throw new Error('Invalid YouTube playlist URL. Must be a YouTube URL with a valid "list" parameter.');
+  }
+
+  const html = await fetchTextWithTimeout(playlistUrl);
+  const videos = extractYouTubeVideos(html);
+
+  if (videos.length === 0) {
+    throw new Error('No videos found in playlist. The playlist may be private or empty.');
+  }
+
+  return videos.map((video, index) => ({
+    id: video.id,
+    title: video.title || `Video ${index + 1}`,
+    url: `https://www.youtube.com/watch?v=${video.id}`,
+    type: 'YOUTUBE',
+    description: `From playlist: ${playlistId}`,
+    selected: false,
+  }));
 }
 
-/**
- * Extract video data (ID and title) from YouTube playlist HTML
- */
+interface YtInitialData {
+  contents?: {
+    twoColumnBrowseResultsRenderer?: {
+      tabs?: Array<{
+        tabRenderer?: {
+          content?: {
+            sectionListRenderer?: {
+              contents?: Array<{
+                itemSectionRenderer?: {
+                  contents?: Array<{
+                    playlistVideoListRenderer?: {
+                      contents?: Array<{
+                        playlistVideoRenderer?: {
+                          videoId?: unknown;
+                          title?: {
+                            runs?: Array<{ text?: unknown }>;
+                            simpleText?: unknown;
+                          };
+                        };
+                      }>;
+                    };
+                  }>;
+                };
+              }>;
+            };
+          };
+        };
+      }>;
+    };
+  };
+}
+
 function extractYouTubeVideos(html: string): Array<{ id: string; title: string }> {
   const videos: Array<{ id: string; title: string }> = [];
   const seenIds = new Set<string>();
 
-  // Try to find ytInitialData
   const ytInitialDataMatch = html.match(/var ytInitialData = ({.+?});/);
   if (ytInitialDataMatch) {
     try {
-      const data = JSON.parse(ytInitialDataMatch[1]);
+      const data = JSON.parse(ytInitialDataMatch[1]) as YtInitialData;
+      const contents =
+        data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer
+          ?.content?.sectionListRenderer?.contents;
 
-      // Navigate through the complex YouTube data structure
-      const contents = data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents;
-
-      if (contents) {
+      if (Array.isArray(contents)) {
         for (const content of contents) {
-          const items = content?.itemSectionRenderer?.contents?.[0]?.playlistVideoListRenderer?.contents;
-          if (items) {
+          const items =
+            content?.itemSectionRenderer?.contents?.[0]?.playlistVideoListRenderer
+              ?.contents;
+          if (Array.isArray(items)) {
             for (const item of items) {
               const videoRenderer = item?.playlistVideoRenderer;
               const videoId = videoRenderer?.videoId;
-
-              if (videoId && !seenIds.has(videoId)) {
+              if (
+                typeof videoId === 'string' &&
+                /^[a-zA-Z0-9_-]{11}$/.test(videoId) &&
+                !seenIds.has(videoId)
+              ) {
                 seenIds.add(videoId);
-
-                // Extract title from various possible locations
-                const title = videoRenderer?.title?.runs?.[0]?.text ||
-                             videoRenderer?.title?.simpleText ||
-                             'Untitled Video';
-
+                const runText = videoRenderer?.title?.runs?.[0]?.text;
+                const simpleText = videoRenderer?.title?.simpleText;
+                const title =
+                  typeof runText === 'string' && runText.trim().length > 0
+                    ? runText.trim()
+                    : typeof simpleText === 'string' && simpleText.trim().length > 0
+                      ? simpleText.trim()
+                      : 'Untitled Video';
                 videos.push({ id: videoId, title });
+                if (videos.length >= MAX_FEED_ITEMS) break;
               }
             }
           }
@@ -150,15 +199,15 @@ function extractYouTubeVideos(html: string): Array<{ id: string; title: string }
     }
   }
 
-  // Fallback: Extract just IDs from URLs in HTML (without titles)
   if (videos.length === 0) {
     const videoUrlPattern = /[?&]v=([a-zA-Z0-9_-]{11})/g;
-    let match;
+    let match: RegExpExecArray | null;
     while ((match = videoUrlPattern.exec(html)) !== null) {
       const videoId = match[1];
       if (!seenIds.has(videoId)) {
         seenIds.add(videoId);
         videos.push({ id: videoId, title: 'Video' });
+        if (videos.length >= MAX_FEED_ITEMS) break;
       }
     }
   }
@@ -166,73 +215,48 @@ function extractYouTubeVideos(html: string): Array<{ id: string; title: string }
   return videos;
 }
 
-/**
- * Parse RSS/Atom feed and extract article URLs
- */
 export async function parseRSSFeed(feedUrl: string): Promise<BulkImportItem[]> {
-  try {
-    // Fetch feed
-    const response = await fetch(feedUrl);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch RSS feed: ${response.statusText}`);
-    }
-
-    const text = await response.text();
-
-    // Parse XML
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(text, 'text/xml');
-
-    // Check for parsing errors
-    const parserError = doc.querySelector('parsererror');
-    if (parserError) {
-      throw new Error('Failed to parse feed XML. Invalid format.');
-    }
-
-    // Detect feed type (RSS or Atom)
-    const isAtom = doc.querySelector('feed') !== null;
-
-    let items: BulkImportItem[] = [];
-
-    if (isAtom) {
-      // Parse Atom feed
-      items = parseAtomFeed(doc);
-    } else {
-      // Parse RSS feed
-      items = parseRSSItems(doc);
-    }
-
-    if (items.length === 0) {
-      throw new Error('No items found in feed. The feed may be empty or in an unsupported format.');
-    }
-
-    return items;
-  } catch (error) {
-    console.error('[BulkImport] Failed to parse RSS feed:', error);
-    throw error;
+  if (!isSafeHttpUrl(feedUrl)) {
+    throw new Error('Invalid feed URL. Only HTTP/HTTPS URLs are supported.');
   }
+
+  const text = await fetchTextWithTimeout(feedUrl);
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(text, 'text/xml');
+
+  const parserError = doc.querySelector('parsererror');
+  if (parserError) {
+    throw new Error('Failed to parse feed XML. Invalid format.');
+  }
+
+  const isAtom = doc.querySelector('feed') !== null;
+  const items = isAtom ? parseAtomFeed(doc) : parseRSSItems(doc);
+
+  if (items.length === 0) {
+    throw new Error('No items found in feed. The feed may be empty or in an unsupported format.');
+  }
+
+  return items;
 }
 
-/**
- * Parse RSS 2.0 feed items
- */
 function parseRSSItems(doc: Document): BulkImportItem[] {
   const items: BulkImportItem[] = [];
   const itemElements = doc.querySelectorAll('item');
 
   itemElements.forEach((item, index) => {
+    if (items.length >= MAX_FEED_ITEMS) return;
     const title = item.querySelector('title')?.textContent?.trim() || 'Untitled';
     const link = item.querySelector('link')?.textContent?.trim();
     const description = item.querySelector('description')?.textContent?.trim();
 
-    if (link) {
+    if (link && isSafeHttpUrl(link)) {
       items.push({
         id: `rss-${index}`,
         title,
         url: link,
-        type: 'URL',
+        type: isYouTubeVideo(link) ? 'YOUTUBE' : 'URL',
         description: description ? truncate(description, 200) : undefined,
-        selected: false
+        selected: false,
       });
     }
   });
@@ -240,26 +264,24 @@ function parseRSSItems(doc: Document): BulkImportItem[] {
   return items;
 }
 
-/**
- * Parse Atom feed entries
- */
 function parseAtomFeed(doc: Document): BulkImportItem[] {
   const items: BulkImportItem[] = [];
   const entries = doc.querySelectorAll('entry');
 
   entries.forEach((entry, index) => {
+    if (items.length >= MAX_FEED_ITEMS) return;
     const title = entry.querySelector('title')?.textContent?.trim() || 'Untitled';
-    const link = entry.querySelector('link')?.getAttribute('href');
+    const link = entry.querySelector('link')?.getAttribute('href')?.trim();
     const summary = entry.querySelector('summary')?.textContent?.trim();
 
-    if (link) {
+    if (link && isSafeHttpUrl(link)) {
       items.push({
         id: `atom-${index}`,
         title,
         url: link,
-        type: 'URL',
+        type: isYouTubeVideo(link) ? 'YOUTUBE' : 'URL',
         description: summary ? truncate(summary, 200) : undefined,
-        selected: false
+        selected: false,
       });
     }
   });
@@ -267,15 +289,9 @@ function parseAtomFeed(doc: Document): BulkImportItem[] {
   return items;
 }
 
-/**
- * Extract all links from a page
- * This runs in the content script context
- */
 export function extractPageLinks(doc: Document, baseUrl: string): BulkImportItem[] {
   const links: BulkImportItem[] = [];
   const seenUrls = new Set<string>();
-
-  // Get all anchor tags
   const anchors = doc.querySelectorAll('a[href]');
 
   anchors.forEach((anchor, index) => {
@@ -283,34 +299,30 @@ export function extractPageLinks(doc: Document, baseUrl: string): BulkImportItem
     if (!href) return;
 
     try {
-      // Resolve relative URLs
       const absoluteUrl = new URL(href, baseUrl).href;
-
-      // Filter: Only HTTP/HTTPS, no duplicates
-      if (!absoluteUrl.startsWith('http://') && !absoluteUrl.startsWith('https://')) return;
+      if (!isSafeHttpUrl(absoluteUrl)) return;
       if (seenUrls.has(absoluteUrl)) return;
 
-      // Skip same-page anchors
       const currentUrlWithoutHash = baseUrl.split('#')[0];
       const linkUrlWithoutHash = absoluteUrl.split('#')[0];
       if (linkUrlWithoutHash === currentUrlWithoutHash) return;
 
       seenUrls.add(absoluteUrl);
 
-      // Get link text
       const linkText = anchor.textContent?.trim() || '';
-      const title = linkText.length > 0 && linkText.length < 200
-        ? linkText
-        : new URL(absoluteUrl).hostname;
+      const title =
+        linkText.length > 0 && linkText.length < 200
+          ? linkText
+          : new URL(absoluteUrl).hostname;
 
       links.push({
         id: `link-${index}`,
         title,
         url: absoluteUrl,
         type: isYouTubeVideo(absoluteUrl) ? 'YOUTUBE' : 'URL',
-        selected: false
+        selected: false,
       });
-    } catch (e) {
+    } catch {
       // Invalid URL, skip
     }
   });
@@ -318,35 +330,23 @@ export function extractPageLinks(doc: Document, baseUrl: string): BulkImportItem
   return links;
 }
 
-/**
- * Request page links extraction from current tab
- */
 export async function requestPageLinksExtraction(): Promise<BulkImportItem[]> {
-  try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab || !tab.id) {
-      throw new Error('No active tab found');
-    }
-
-    const response = await chrome.tabs.sendMessage(tab.id, {
-      action: 'extractPageLinks'
-    });
-
-    if (response && response.success) {
-      return response.links;
-    } else {
-      throw new Error(response?.error || 'Failed to extract page links');
-    }
-  } catch (error) {
-    console.error('[BulkImport] Failed to request page links:', error);
-    throw error;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab || !tab.id) {
+    throw new Error('No active tab found');
   }
+
+  const response = (await chrome.tabs.sendMessage(tab.id, {
+    action: 'extractPageLinks',
+  })) as { success?: boolean; links?: BulkImportItem[]; error?: string };
+
+  if (response && response.success && Array.isArray(response.links)) {
+    return response.links;
+  }
+  throw new Error(response?.error || 'Failed to extract page links');
 }
 
-/**
- * Helper: Truncate text
- */
 function truncate(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  return text.substring(0, maxLength) + '...';
+  return `${text.substring(0, maxLength)}...`;
 }

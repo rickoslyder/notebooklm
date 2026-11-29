@@ -60,10 +60,11 @@ export class ChatGPTPlatform extends BasePlatform {
 
       // Create button if it doesn't exist
       if (!this.button) {
-        this.button = new NotebookLMButton({
+        this.buttonComponent = new NotebookLMButton({
           className: 'btn relative btn-ghost text-token-text-primary',
           onClick: () => this.handleButtonClick(),
-        }).getElement();
+        });
+        this.button = this.buttonComponent.getElement();
 
         // Create dropdown
         this.dropdown = new NotebookDropdown({

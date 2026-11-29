@@ -3,6 +3,8 @@ import {
   ListResourceTemplatesRequestSchema,
   ReadResourceRequestSchema,
   CompleteRequestSchema,
+  type Resource,
+  type CompleteResult,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { NotebookLibrary } from "../library/notebook-library.js";
@@ -18,16 +20,12 @@ export class ResourceHandlers {
     this.library = library;
   }
 
-  /**
-   * Register all resource handlers to the server
-   */
   public registerHandlers(server: Server): void {
-    // List available resources
     server.setRequestHandler(ListResourcesRequestSchema, async () => {
       log.info("📚 [MCP] list_resources request received");
 
       const notebooks = this.library.listNotebooks();
-      const resources: any[] = [
+      const resources: Resource[] = [
         {
           uri: "notebooklm://library",
           name: "Notebook Library",
@@ -41,19 +39,17 @@ export class ResourceHandlers {
         },
       ];
 
-      // Add individual notebook resources
       for (const notebook of notebooks) {
         resources.push({
           uri: `notebooklm://library/${notebook.id}`,
           name: notebook.name,
           description:
             `${notebook.description} | Topics: ${notebook.topics.join(", ")} | ` +
-            `💡 Use ask_question to query this notebook (ask user permission first if task isn't explicitly about these topics)`,
+            "💡 Use ask_question to query this notebook (ask user permission first if task isn't explicitly about these topics)",
           mimeType: "application/json",
         });
       }
 
-      // Add legacy metadata resource for backwards compatibility
       const active = this.library.getActiveNotebook();
       if (active) {
         resources.push({
@@ -70,7 +66,6 @@ export class ResourceHandlers {
       return { resources };
     });
 
-    // List resource templates
     server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => {
       log.info("📑 [MCP] list_resource_templates request received");
 
@@ -89,12 +84,10 @@ export class ResourceHandlers {
       };
     });
 
-    // Read resource content
     server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
       const { uri } = request.params;
       log.info(`📖 [MCP] read_resource request: ${uri}`);
 
-      // Handle library resource
       if (uri === "notebooklm://library") {
         const notebooks = this.library.listNotebooks();
         const stats = this.library.getStats();
@@ -135,7 +128,6 @@ export class ResourceHandlers {
         };
       }
 
-      // Handle individual notebook resource
       if (uri.startsWith("notebooklm://library/")) {
         const prefix = "notebooklm://library/";
         const encodedId = uri.slice(prefix.length);
@@ -159,7 +151,6 @@ export class ResourceHandlers {
         }
 
         const notebook = this.library.getNotebook(id);
-
         if (!notebook) {
           throw new Error(`Notebook not found: ${id}`);
         }
@@ -175,10 +166,8 @@ export class ResourceHandlers {
         };
       }
 
-      // Legacy metadata resource (backwards compatibility)
       if (uri === "notebooklm://metadata") {
         const active = this.library.getActiveNotebook();
-
         if (!active) {
           throw new Error(
             "No active notebook. Use notebooklm://library to see all notebooks."
@@ -211,29 +200,23 @@ export class ResourceHandlers {
       throw new Error(`Unknown resource: ${uri}`);
     });
 
-    // Argument completions (for prompt arguments and resource templates)
-    server.setRequestHandler(CompleteRequestSchema, async (request) => {
-      const { ref, argument } = request.params as any;
+    server.setRequestHandler(CompleteRequestSchema, async (request): Promise<CompleteResult> => {
+      const { ref, argument } = request.params;
       try {
-        if (ref?.type === "ref/resource") {
-          // Complete variables for resource templates
+        if (ref.type === "ref/resource") {
           const uri = String(ref.uri || "");
-          // Notebook by ID template
-          if (uri === "notebooklm://library/{id}" && argument?.name === "id") {
-            const values = this.completeNotebookIds(argument?.value);
-            return this.buildCompletion(values) as any;
+          if (uri === "notebooklm://library/{id}" && argument.name === "id") {
+            const values = this.completeNotebookIds(argument.value);
+            return this.buildCompletion(values);
           }
         }
       } catch (e) {
         log.warning(`⚠️  [MCP] completion error: ${e}`);
       }
-      return { completion: { values: [], total: 0 } } as any;
+      return { completion: { values: [], total: 0 } };
     });
   }
 
-  /**
-   * Return notebook IDs matching the provided input (case-insensitive contains)
-   */
   private completeNotebookIds(input: unknown): string[] {
     const query = String(input ?? "").toLowerCase();
     return this.library
@@ -243,10 +226,7 @@ export class ResourceHandlers {
       .slice(0, 50);
   }
 
-  /**
-   * Build a completion payload for MCP responses
-   */
-  private buildCompletion(values: string[]) {
+  private buildCompletion(values: string[]): CompleteResult {
     return {
       completion: {
         values,

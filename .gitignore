@@ -1,6 +1,5 @@
 # Dependencies
 node_modules/
-package-lock.json
 
 # Build outputs
 dist/
@@ -34,3 +33,9 @@ mcp/.notebooklm-mcp/
 # Temporary files
 *.tmp
 *.temp
+*.corrupt.*
+
+# Formal verification build & TLC scratch outputs
+formal/lean/.lake/
+formal/tla/states/
+__pycache__/
