@@ -38,6 +38,7 @@ export const AUTH_TRANSITIONS: Readonly<
     auth_ok: "authenticated",
     auth_fail: "failed",
     clear_auth: "unauthenticated",
+    reset: "unauthenticated",
   },
   authenticated: {
     begin_auth: "authenticating",

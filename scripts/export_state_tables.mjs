@@ -67,7 +67,16 @@ const OUTPUT_PATH = path.join(
   "Generated.lean"
 );
 
+const LEAN_RESERVED_CTOR_MAP = new Map([
+  // Avoid colliding with Lean 4's built-in `admit` tactic keyword so the lexical
+  // ratchet can ban `admit` unconditionally across all .lean files.
+  ["admit", "admit_new"],
+]);
+
 function toLeanCtor(name) {
+  if (LEAN_RESERVED_CTOR_MAP.has(name)) {
+    return LEAN_RESERVED_CTOR_MAP.get(name);
+  }
   // Convert snake_case or lowercase to valid Lean constructor name
   return name.replace(/[^a-zA-Z0-9_]/g, "_");
 }
@@ -147,15 +156,29 @@ function assertLiveConsistency() {
     }
   }
 
-  // Spot-check pure helper parity for decideSessionAdmission, canCommitAuthEpoch, classifyHttpStatus
-  for (let active = 0; active <= 3; active++) {
-    for (let pending = 0; pending <= 3; pending++) {
-      for (let max = 0; max <= 3; max++) {
+  // Reference formulas matching the exact Lean definitions emitted below;
+  // assert exact output equality against the live TypeScript implementations.
+  const expectedAdmission = (active, pending, max, closing, evict) => {
+    if (closing) return "reject_closing";
+    if (max <= 0) return "reject_capacity";
+    const reserved = active + pending;
+    if (reserved < max) return "admit";
+    if (reserved === max && active > 0 && evict > 0) return "evict_then_admit";
+    return "reject_capacity";
+  };
+
+  for (let active = 0; active <= 4; active++) {
+    for (let pending = 0; pending <= 4; pending++) {
+      for (let max = 0; max <= 4; max++) {
         for (const closing of [false, true]) {
-          for (let evict = 0; evict <= 2; evict++) {
-            const d = decideSessionAdmission(active, pending, max, closing, evict);
-            if (!ADMISSION_DECISIONS.includes(d)) {
-              throw new Error(`Unknown admission decision: ${d}`);
+          for (let evict = 0; evict <= 3; evict++) {
+            const actual = decideSessionAdmission(active, pending, max, closing, evict);
+            const expected = expectedAdmission(active, pending, max, closing, evict);
+            if (!ADMISSION_DECISIONS.includes(actual) || actual !== expected) {
+              throw new Error(
+                `decideSessionAdmission drift for (${active},${pending},${max},${closing},${evict}): ` +
+                  `ts=${actual}, leanModel=${expected}`
+              );
             }
           }
         }
@@ -163,17 +186,34 @@ function assertLiveConsistency() {
     }
   }
 
-  for (let e1 = 0; e1 <= 3; e1++) {
-    for (let e2 = 0; e2 <= 3; e2++) {
+  for (let e1 = 0; e1 <= 5; e1++) {
+    for (let e2 = 0; e2 <= 5; e2++) {
       if (canCommitAuthEpoch(e1, e2) !== (e1 === e2)) {
         throw new Error(`canCommitAuthEpoch mismatch for (${e1}, ${e2})`);
       }
     }
   }
+  if (canCommitAuthEpoch(-1, -1) !== false || canCommitAuthEpoch(1.5, 1.5) !== false) {
+    throw new Error("canCommitAuthEpoch must reject negative and non-integer epochs");
+  }
 
-  for (const code of [200, 204, 302, 400, 401, 403, 404, 429, 500, 503]) {
-    if (!API_ERROR_KINDS.includes(classifyHttpStatus(code))) {
-      throw new Error(`classifyHttpStatus returned unknown kind for ${code}`);
+  const expectedHttpKind = (status) => {
+    if (200 <= status && status < 300) return "ok";
+    if (status === 401 || status === 403) return "auth_expired";
+    if (status === 404) return "not_found";
+    if (status === 429) return "rate_limited";
+    if (500 <= status && status < 600) return "server_5xx";
+    if (400 <= status && status < 500) return "bad_request";
+    return "transient_network";
+  };
+
+  for (let code = 0; code <= 699; code++) {
+    const actual = classifyHttpStatus(code);
+    const expected = expectedHttpKind(code);
+    if (!API_ERROR_KINDS.includes(actual) || actual !== expected) {
+      throw new Error(
+        `classifyHttpStatus drift for HTTP ${code}: ts=${actual}, leanModel=${expected}`
+      );
     }
   }
 }
@@ -291,7 +331,7 @@ def decideSessionAdmission
   else
     let reserved := activeCount + pendingCount
     if reserved < maxSessions then
-      .admit
+      .admit_new
     else if reserved == maxSessions && activeCount > 0 && evictableCount > 0 then
       .evict_then_admit
     else

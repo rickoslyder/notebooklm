@@ -39,30 +39,27 @@ function isWithinRoot(resolvedTarget: string, resolvedRoot: string, allowEqual: 
 }
 
 /**
- * Resolve the canonical realpath of an existing or non-existing path by walking up
- * to the nearest existing ancestor, rejecting any symlink component along the target leaf.
+ * Canonicalize an allowed root directory via realpath (walking up if the root
+ * itself does not yet exist). Symlinks at or above the trusted root (e.g.,
+ * macOS /tmp -> /private/tmp or a user-configured symlinked export root) are
+ * resolved rather than rejected.
  */
-function resolveCanonicalSync(targetPath: string, allowNonExistent: boolean): string {
-  const absTarget = path.resolve(targetPath);
+function resolveRootCanonicalSync(rootPath: string): string {
+  const absRoot = path.resolve(rootPath);
   const trailingSegments: string[] = [];
-  let cursor = absTarget;
+  let cursor = absRoot;
 
   while (true) {
     try {
-      const st = fs.lstatSync(cursor);
-      if (st.isSymbolicLink()) {
-        throw new Error(`Refusing symlink path: ${cursor}`);
-      }
       const realBase = fs.realpathSync(cursor);
       return trailingSegments.length > 0
         ? path.join(realBase, ...trailingSegments.reverse())
         : realBase;
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" && allowNonExistent) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
         const parent = path.dirname(cursor);
         if (parent === cursor) {
-          throw new Error(`No existing ancestor directory for path: ${absTarget}`);
+          throw new Error(`No existing ancestor directory for root: ${absRoot}`);
         }
         trailingSegments.push(path.basename(cursor));
         cursor = parent;
@@ -73,27 +70,22 @@ function resolveCanonicalSync(targetPath: string, allowNonExistent: boolean): st
   }
 }
 
-async function resolveCanonicalAsync(targetPath: string, allowNonExistent: boolean): Promise<string> {
-  const absTarget = path.resolve(targetPath);
+async function resolveRootCanonicalAsync(rootPath: string): Promise<string> {
+  const absRoot = path.resolve(rootPath);
   const trailingSegments: string[] = [];
-  let cursor = absTarget;
+  let cursor = absRoot;
 
   while (true) {
     try {
-      const st = await fsp.lstat(cursor);
-      if (st.isSymbolicLink()) {
-        throw new Error(`Refusing symlink path: ${cursor}`);
-      }
       const realBase = await fsp.realpath(cursor);
       return trailingSegments.length > 0
         ? path.join(realBase, ...trailingSegments.reverse())
         : realBase;
     } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" && allowNonExistent) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
         const parent = path.dirname(cursor);
         if (parent === cursor) {
-          throw new Error(`No existing ancestor directory for path: ${absTarget}`);
+          throw new Error(`No existing ancestor directory for root: ${absRoot}`);
         }
         trailingSegments.push(path.basename(cursor));
         cursor = parent;
@@ -104,9 +96,27 @@ async function resolveCanonicalAsync(targetPath: string, allowNonExistent: boole
   }
 }
 
+function resolveRelativeSegmentsBeneathRoot(
+  absTarget: string,
+  absRoot: string,
+  realRoot: string
+): string[] | null {
+  const relFromAbs = path.relative(absRoot, absTarget);
+  if (relFromAbs === "" || (!relFromAbs.startsWith("..") && !path.isAbsolute(relFromAbs))) {
+    return relFromAbs === "" ? [] : relFromAbs.split(path.sep).filter(Boolean);
+  }
+  const relFromReal = path.relative(realRoot, absTarget);
+  if (relFromReal === "" || (!relFromReal.startsWith("..") && !path.isAbsolute(relFromReal))) {
+    return relFromReal === "" ? [] : relFromReal.split(path.sep).filter(Boolean);
+  }
+  return null;
+}
+
 /**
  * Verify that targetPath does not traverse via symlinks or `..` outside allowedRoot.
- * Returns the canonical resolved path on success; throws on escape or symlink.
+ * Canonicalizes allowedRoot via realpath (supporting symlinked roots such as
+ * /tmp -> /private/tmp) and walks every relative component strictly beneath the
+ * resolved root with lstat, rejecting ALL symlinks inside the confined subtree.
  */
 export function assertPathConfinedSync(
   targetPath: string,
@@ -118,14 +128,50 @@ export function assertPathConfinedSync(
     throw new Error("Invalid path");
   }
 
-  const realRoot = resolveCanonicalSync(allowedRoot, true);
-  const realTarget = resolveCanonicalSync(targetPath, allowNonExistent);
+  const absRoot = path.resolve(allowedRoot);
+  const absTarget = path.resolve(targetPath);
+  const realRoot = resolveRootCanonicalSync(absRoot);
 
-  if (!isWithinRoot(realTarget, realRoot, allowEqual)) {
+  const segments = resolveRelativeSegmentsBeneathRoot(absTarget, absRoot, realRoot);
+  if (segments === null) {
     throw new Error(`Path escapes allowed boundary: ${path.basename(targetPath)}`);
   }
 
-  return realTarget;
+  if (segments.length === 0) {
+    if (!allowEqual) {
+      throw new Error(`Path escapes allowed boundary: ${path.basename(targetPath)}`);
+    }
+    if (!allowNonExistent) {
+      fs.statSync(realRoot);
+    }
+    return realRoot;
+  }
+
+  let current = realRoot;
+  for (let i = 0; i < segments.length; i++) {
+    current = path.join(current, segments[i]);
+    try {
+      const st = fs.lstatSync(current);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing symlink path: ${current}`);
+      }
+      if (i < segments.length - 1 && !st.isDirectory()) {
+        throw new Error(`Path component is not a directory: ${current}`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT" && allowNonExistent) {
+        current = path.join(current, ...segments.slice(i + 1));
+        break;
+      }
+      throw err;
+    }
+  }
+
+  if (!isWithinRoot(current, realRoot, allowEqual)) {
+    throw new Error(`Path escapes allowed boundary: ${path.basename(targetPath)}`);
+  }
+
+  return current;
 }
 
 /**
@@ -141,14 +187,50 @@ export async function assertPathConfined(
     throw new Error("Invalid path");
   }
 
-  const realRoot = await resolveCanonicalAsync(allowedRoot, true);
-  const realTarget = await resolveCanonicalAsync(targetPath, allowNonExistent);
+  const absRoot = path.resolve(allowedRoot);
+  const absTarget = path.resolve(targetPath);
+  const realRoot = await resolveRootCanonicalAsync(absRoot);
 
-  if (!isWithinRoot(realTarget, realRoot, allowEqual)) {
+  const segments = resolveRelativeSegmentsBeneathRoot(absTarget, absRoot, realRoot);
+  if (segments === null) {
     throw new Error(`Path escapes allowed boundary: ${path.basename(targetPath)}`);
   }
 
-  return realTarget;
+  if (segments.length === 0) {
+    if (!allowEqual) {
+      throw new Error(`Path escapes allowed boundary: ${path.basename(targetPath)}`);
+    }
+    if (!allowNonExistent) {
+      await fsp.stat(realRoot);
+    }
+    return realRoot;
+  }
+
+  let current = realRoot;
+  for (let i = 0; i < segments.length; i++) {
+    current = path.join(current, segments[i]);
+    try {
+      const st = await fsp.lstat(current);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Refusing symlink path: ${current}`);
+      }
+      if (i < segments.length - 1 && !st.isDirectory()) {
+        throw new Error(`Path component is not a directory: ${current}`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT" && allowNonExistent) {
+        current = path.join(current, ...segments.slice(i + 1));
+        break;
+      }
+      throw err;
+    }
+  }
+
+  if (!isWithinRoot(current, realRoot, allowEqual)) {
+    throw new Error(`Path escapes allowed boundary: ${path.basename(targetPath)}`);
+  }
+
+  return current;
 }
 
 /**
@@ -355,6 +437,7 @@ export async function atomicWriteFile(
 
 /**
  * Read and validate JSON synchronously with corrupt-file quarantine recovery.
+ * Uses lstatSync (not existsSync) so dangling leaf symlinks are detected and rejected.
  */
 export function readJsonSafeSync<T>(
   filePath: string,
@@ -365,13 +448,10 @@ export function readJsonSafeSync<T>(
   const { quarantineCorrupt = true, maxBytes = SECURITY_LIMITS.maxHttpResponseBytes } = options;
   const absPath = path.resolve(filePath);
 
-  if (!fs.existsSync(absPath)) {
-    return { ok: false, value: fallback(), recovered: false };
-  }
-
+  let origStat: fs.Stats | null = null;
   try {
-    const st = fs.lstatSync(absPath);
-    if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) {
+    origStat = fs.lstatSync(absPath);
+    if (origStat.isSymbolicLink() || !origStat.isFile() || origStat.size > maxBytes) {
       throw new Error("File is not a valid regular file within size limits");
     }
     const rawText = fs.readFileSync(absPath, "utf-8");
@@ -381,13 +461,22 @@ export function readJsonSafeSync<T>(
       return { ok: true, value: validated, recovered: false };
     }
     throw new Error("JSON failed schema validation");
-  } catch {
+  } catch (err) {
+    if (origStat === null && (err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { ok: false, value: fallback(), recovered: false };
+    }
     let quarantinedPath: string | undefined;
-    if (quarantineCorrupt) {
+    if (quarantineCorrupt && origStat !== null && !origStat.isSymbolicLink() && origStat.isFile()) {
       try {
-        const st = fs.lstatSync(absPath);
-        if (!st.isSymbolicLink() && st.isFile()) {
-          quarantinedPath = `${absPath}.corrupt.${Date.now()}`;
+        const currentSt = fs.lstatSync(absPath);
+        if (
+          !currentSt.isSymbolicLink() &&
+          currentSt.isFile() &&
+          currentSt.dev === origStat.dev &&
+          currentSt.ino === origStat.ino
+        ) {
+          const nonce = crypto.randomBytes(4).toString("hex");
+          quarantinedPath = `${absPath}.corrupt.${Date.now()}.${nonce}`;
           fs.renameSync(absPath, quarantinedPath);
         }
       } catch {
@@ -399,7 +488,8 @@ export function readJsonSafeSync<T>(
 }
 
 /**
- * Read and validate JSON asynchronously with corrupt-file quarantine recovery.
+ * Read and validate JSON asynchronously with corrupt-file quarantine recovery
+ * and (dev, ino) verification so a concurrent atomicWriteFile replacement is never quarantined.
  */
 export async function readJsonSafe<T>(
   filePath: string,
@@ -410,9 +500,10 @@ export async function readJsonSafe<T>(
   const { quarantineCorrupt = true, maxBytes = SECURITY_LIMITS.maxHttpResponseBytes } = options;
   const absPath = path.resolve(filePath);
 
+  let origStat: fs.Stats | null = null;
   try {
-    const st = await fsp.lstat(absPath);
-    if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) {
+    origStat = await fsp.lstat(absPath);
+    if (origStat.isSymbolicLink() || !origStat.isFile() || origStat.size > maxBytes) {
       throw new Error("File is not a valid regular file within size limits");
     }
     const rawText = await fsp.readFile(absPath, "utf-8");
@@ -423,15 +514,21 @@ export async function readJsonSafe<T>(
     }
     throw new Error("JSON failed schema validation");
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+    if (origStat === null && (err as NodeJS.ErrnoException).code === "ENOENT") {
       return { ok: false, value: fallback(), recovered: false };
     }
     let quarantinedPath: string | undefined;
-    if (quarantineCorrupt) {
+    if (quarantineCorrupt && origStat !== null && !origStat.isSymbolicLink() && origStat.isFile()) {
       try {
-        const st = await fsp.lstat(absPath);
-        if (!st.isSymbolicLink() && st.isFile()) {
-          quarantinedPath = `${absPath}.corrupt.${Date.now()}`;
+        const currentSt = await fsp.lstat(absPath);
+        if (
+          !currentSt.isSymbolicLink() &&
+          currentSt.isFile() &&
+          currentSt.dev === origStat.dev &&
+          currentSt.ino === origStat.ino
+        ) {
+          const nonce = crypto.randomBytes(4).toString("hex");
+          quarantinedPath = `${absPath}.corrupt.${Date.now()}.${nonce}`;
           await fsp.rename(absPath, quarantinedPath);
         }
       } catch {

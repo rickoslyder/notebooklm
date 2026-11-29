@@ -47,10 +47,15 @@ CASES: tuple[TlaCheckCase, ...] = (
         expect_rc=0,
         expected_actions=(
             "BeginStartSession",
+            "BeginReplaceSession",
+            "ConcurrentSameIdCaller",
+            "FinishReplaceClose",
             "BeginContextLaunch",
+            "FailContextLaunch",
             "FinishContextLaunch",
             "CompleteStartSession",
             "EvictActiveSession",
+            "ReleaseContextModeSwitch",
             "BeginShutdown",
             "AbortPendingOnShutdown",
             "FinishShutdown",
@@ -76,16 +81,24 @@ CASES: tuple[TlaCheckCase, ...] = (
         expected_violated_invariant="NoOrphanAfterShutdown",
     ),
     TlaCheckCase(
+        spec="BrowserSessionLifecycle.tla",
+        cfg="BrowserSessionLifecycle_BuggySameIdReplacement.cfg",
+        expect_rc=12,
+        expected_violated_invariant="NoDuplicateSessionInstance",
+    ),
+    TlaCheckCase(
         spec="AuthAndLibraryPersistence.tla",
         cfg="AuthAndLibraryPersistence_Fixed.cfg",
         expect_rc=0,
         expected_actions=(
             "BeginAuth",
             "PrepareWrite",
-            "CommitWrite",
+            "CheckEpoch",
+            "RenameToDisk",
             "ClearAuth",
             "ExternalCorruption",
-            "ReadDiskState",
+            "ReadOrDetectCorrupt",
+            "QuarantineRename",
         ),
     ),
     TlaCheckCase(
@@ -102,9 +115,21 @@ CASES: tuple[TlaCheckCase, ...] = (
     ),
     TlaCheckCase(
         spec="AuthAndLibraryPersistence.tla",
+        cfg="AuthAndLibraryPersistence_BuggyEpochRenameWindow.cfg",
+        expect_rc=12,
+        expected_violated_invariant="NoStaleAuthOverwrite",
+    ),
+    TlaCheckCase(
+        spec="AuthAndLibraryPersistence.tla",
         cfg="AuthAndLibraryPersistence_BuggyCorruptCrash.cfg",
         expect_rc=12,
         expected_violated_invariant="AtomicRecovery",
+    ),
+    TlaCheckCase(
+        spec="AuthAndLibraryPersistence.tla",
+        cfg="AuthAndLibraryPersistence_BuggyQuarantineRace.cfg",
+        expect_rc=12,
+        expected_violated_invariant="NoQuarantineClobber",
     ),
 )
 
@@ -283,9 +308,11 @@ def main() -> int:
         print(f"\nTLA+ suite FAILED: {failures}/{len(CASES)} cases failed ({total_elapsed:.2f}s).")
         return 1
 
+    fixed_count = sum(1 for c in CASES if c.expect_rc == 0)
+    buggy_count = len(CASES) - fixed_count
     print(
         f"\nTLA+ suite PASSED: {len(CASES)}/{len(CASES)} cases verified "
-        f"(2 fixed w/ 0 dead actions + 6 buggy negative controls) in {total_elapsed:.2f}s."
+        f"({fixed_count} fixed w/ 0 dead actions + {buggy_count} buggy negative controls) in {total_elapsed:.2f}s."
     )
     return 0
 

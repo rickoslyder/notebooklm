@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build && npm run copy-files",
+    "build": "tsc && vite build && vite build --config vite.content.config.ts && npm run copy-files && npm run verify-content-bundle",
+    "verify-content-bundle": "node --input-type=module -e \"import fs from 'node:fs'; import ts from 'typescript'; const m = JSON.parse(fs.readFileSync('dist/manifest.json','utf8')); for (const cs of m.content_scripts || []) { for (const js of cs.js || []) { const code = fs.readFileSync('dist/' + js, 'utf8'); const sf = ts.createSourceFile(js, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS); const bad = []; const walk = (n) => { if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n) || ts.isExportAssignment(n)) bad.push(ts.SyntaxKind[n.kind]); if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) bad.push('DynamicImport'); ts.forEachChild(n, walk); }; walk(sf); if (bad.length > 0) { console.error('ESM syntax leaked into classic content script:', js, bad); process.exit(1); } } } console.log('OK: MV3 classic content script bundles contain zero ESM import/export statements.');\"",
     "copy-files": "cp manifest.json dist/ && cp -r icons dist/ && mv dist/src/popup/index.html dist/popup.html && rm -rf dist/src && npm run fix-paths",
     "fix-paths": "sed -i.bak 's|../../assets/|./assets/|g' dist/popup.html && rm dist/popup.html.bak",
     "preview": "vite preview",

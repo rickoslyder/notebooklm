@@ -1,5 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
+import ts from "typescript";
 import { JSDOM } from "jsdom";
 import JSZip from "jszip";
 
@@ -10,6 +17,10 @@ import {
   isSafeHttpUrl,
   isSafeHttpsUrl,
   isValidNotebookId,
+  isAuthorizedRuntimeSender,
+  isExtensionOriginSender,
+  isActionAllowedForSender,
+  readResponseTextWithCap,
 } from "../src/lib/security";
 import { generateSafeFilename, formatAllSources } from "../src/lib/formatters";
 import { buildSourcesZip } from "../src/lib/export";
@@ -21,7 +32,8 @@ import {
   isYouTubeSearch,
 } from "../src/lib/youtube";
 import { hasParser, detectAndParse } from "../src/lib/parsers";
-import { getNotebookLMURLWithAccount } from "../src/lib/accounts";
+import { getNotebookLMURLWithAccount, listGoogleAccounts } from "../src/lib/accounts";
+import { parseRSSFeed } from "../src/lib/bulkImport";
 import { isValidURL, parseURLList } from "../src/lib/utils";
 import { htmlToMarkdown } from "../src/lib/extraction";
 import { getUsageStats, trackImport } from "../src/lib/analytics";
@@ -308,6 +320,252 @@ describe("Extension Security & Chaos Hardening", () => {
       assert.equal(({} as Record<string, unknown>).polluted, undefined);
     } finally {
       (globalThis as unknown as { chrome: unknown }).chrome = prevChrome;
+    }
+  });
+
+  it("Finding #1: emits classic self-contained MV3 content script bundle with ZERO ESM import/export statements", () => {
+    const extRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(extRoot, "manifest.json"), "utf8")
+    ) as { content_scripts?: Array<{ js?: string[]; css?: string[] }> };
+
+    const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), "notebooklm-ext-content-"));
+    try {
+      const viteBin = path.join(extRoot, "node_modules", ".bin", "vite");
+      execFileSync(
+        viteBin,
+        ["build", "--config", "vite.content.config.ts", "--outDir", tmpOut],
+        { cwd: extRoot, stdio: "pipe" }
+      );
+
+      const scripts = (manifest.content_scripts ?? []).flatMap((cs) => cs.js ?? []);
+      assert.ok(scripts.length >= 1, "manifest.json must declare at least one content script");
+
+      const checkBundle = (bundlePath: string) => {
+        assert.ok(fs.existsSync(bundlePath), `Missing built content script: ${bundlePath}`);
+        const code = fs.readFileSync(bundlePath, "utf8");
+        assert.ok(code.length > 100, "Built content script must be non-empty");
+
+        // AST check: zero ESM import/export declarations or dynamic imports
+        const sf = ts.createSourceFile(
+          bundlePath,
+          code,
+          ts.ScriptTarget.Latest,
+          true,
+          ts.ScriptKind.JS
+        );
+        const esmHits: string[] = [];
+        const walk = (node: ts.Node) => {
+          if (
+            ts.isImportDeclaration(node) ||
+            ts.isExportDeclaration(node) ||
+            ts.isExportAssignment(node)
+          ) {
+            esmHits.push(ts.SyntaxKind[node.kind]);
+          }
+          if (
+            ts.isCallExpression(node) &&
+            node.expression.kind === ts.SyntaxKind.ImportKeyword
+          ) {
+            esmHits.push("DynamicImport");
+          }
+          ts.forEachChild(node, walk);
+        };
+        walk(sf);
+        assert.deepEqual(esmHits, [], `Classic content script leaked ESM syntax: ${esmHits.join(", ")}`);
+
+        // Parse as classic (non-module) V8 Script — throws SyntaxError if any top-level import/export exists
+        assert.doesNotThrow(() => new vm.Script(code, { filename: bundlePath }));
+      };
+
+      for (const relJs of scripts) {
+        checkBundle(path.join(tmpOut, relJs));
+        const distPath = path.join(extRoot, "dist", relJs);
+        if (fs.existsSync(distPath)) {
+          checkBundle(distPath);
+        }
+      }
+
+      const cssFiles = (manifest.content_scripts ?? []).flatMap((cs) => cs.css ?? []);
+      for (const relCss of cssFiles) {
+        assert.ok(
+          fs.existsSync(path.join(tmpOut, relCss)),
+          `Missing built content CSS: ${relCss}`
+        );
+      }
+    } finally {
+      fs.rmSync(tmpOut, { recursive: true, force: true });
+    }
+  });
+
+  it("Finding #8: fails closed on missing sender.id and gates privileged actions away from web-tab content scripts", () => {
+    const extId = "abcdefghijklmnopabcdefghijklmnop";
+    const extBase = `chrome-extension://${extId}/`;
+
+    // Fail-closed on missing sender.id or missing runtimeId
+    assert.equal(isAuthorizedRuntimeSender({}, extId), false);
+    assert.equal(isAuthorizedRuntimeSender({ id: undefined }, extId), false);
+    assert.equal(isAuthorizedRuntimeSender({ id: "" }, extId), false);
+    assert.equal(isAuthorizedRuntimeSender({ id: "other-ext" }, extId), false);
+    assert.equal(isAuthorizedRuntimeSender({ id: extId }, undefined), false);
+    assert.equal(isAuthorizedRuntimeSender({ id: extId }, ""), false);
+    assert.equal(isAuthorizedRuntimeSender({ id: extId }, extId), true);
+
+    // Extension popup origin (no tab, chrome-extension:// URL)
+    const popupSender = { id: extId, url: `${extBase}popup.html` };
+    assert.equal(isExtensionOriginSender(popupSender, extId, extBase), true);
+    assert.equal(isActionAllowedForSender("getAllTabs", popupSender, extId, extBase), true);
+    assert.equal(isActionAllowedForSender("deleteNotebook", popupSender, extId, extBase), true);
+    assert.equal(isActionAllowedForSender("updateSettings", popupSender, extId, extBase), true);
+
+    // Web-tab content script sender (has tab, https:// URL)
+    const tabSender = { id: extId, tab: { id: 42 }, url: "https://evil.example/page" };
+    assert.equal(isExtensionOriginSender(tabSender, extId, extBase), false);
+    // Allowed content-script actions
+    for (const allowed of [
+      "listNotebooks",
+      "createNotebook",
+      "addSource",
+      "elementPicked",
+      "trackImport",
+      "trackNotebookCreated",
+    ]) {
+      assert.equal(
+        isActionAllowedForSender(allowed, tabSender, extId, extBase),
+        true,
+        `Content script should be allowed to call ${allowed}`
+      );
+    }
+    // Blocked privileged actions from content scripts
+    for (const privileged of [
+      "getAllTabs",
+      "deleteNotebook",
+      "updateSettings",
+      "getSettings",
+      "getNotebookSources",
+      "pollNotebookStatus",
+      "extractContent",
+      "extractSelection",
+      "startElementPicker",
+      "getPendingSelection",
+      "getPendingElement",
+    ]) {
+      assert.equal(
+        isActionAllowedForSender(privileged, tabSender, extId, extBase),
+        false,
+        `Content script must NOT invoke privileged action ${privileged}`
+      );
+    }
+    // Missing sender.id cannot invoke ANY action (not even content-script actions)
+    assert.equal(
+      isActionAllowedForSender("listNotebooks", { url: `${extBase}popup.html` }, extId, extBase),
+      false
+    );
+  });
+
+  it("Finding #9: blocks Windows reserved stems with extensions/spaces, enforces surrogate-safe <=255 UTF-8 bytes, and prevents README.txt ZIP overwrite", async () => {
+    const reservedWin = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+    for (const [raw, ext] of [
+      ["CON.txt", undefined],
+      ["CON.txt", "md"],
+      ["NUL.foo", "md"],
+      ["CON .txt", undefined],
+      ["CON .txt", "md"],
+      ["COM1.backup", "txt"],
+      ["LPT9 . ", "json"],
+    ] as const) {
+      const sanitized = sanitizeExportFilename(raw, ext);
+      const firstStem = sanitized.split(".")[0];
+      assert.ok(
+        !reservedWin.test(firstStem),
+        `Windows reserved device stem leaked for (${raw}, ${ext}) -> ${sanitized}`
+      );
+    }
+
+    // UTF-8 byte length <= 255 for multi-byte CJK & emoji
+    const cjk = sanitizeExportFilename("中".repeat(100), "md");
+    assert.ok(Buffer.byteLength(cjk, "utf8") <= 255, `CJK filename exceeded 255 UTF-8 bytes: ${Buffer.byteLength(cjk, "utf8")}`);
+
+    const emoji = sanitizeExportFilename(`a${"😀".repeat(60)}`, "md");
+    assert.ok(Buffer.byteLength(emoji, "utf8") <= 255, `Emoji filename exceeded 255 UTF-8 bytes: ${Buffer.byteLength(emoji, "utf8")}`);
+    // Verify ZERO lone surrogates in resulting UTF-16 string
+    for (let i = 0; i < emoji.length; i++) {
+      const code = emoji.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = emoji.charCodeAt(i + 1);
+        assert.ok(next >= 0xdc00 && next <= 0xdfff, `Unpaired high surrogate at index ${i}`);
+        i++;
+      } else {
+        assert.ok(!(code >= 0xdc00 && code <= 0xdfff), `Unpaired low surrogate at index ${i}`);
+      }
+    }
+
+    // README.txt collision in buildSourcesZip must NOT overwrite user's README source
+    const { zip, entryNames } = buildSourcesZip(
+      [{ id: "1", name: "README", snippets: ["important user notes"] }],
+      { format: "txt", notebookName: "TestNB" }
+    );
+    assert.equal(new Set(entryNames).size, entryNames.length, "ZIP entry names must be unique");
+    assert.ok(entryNames.includes("README.txt"));
+    assert.ok(entryNames.includes("README_2.txt"));
+    const reopened = await JSZip.loadAsync(await zip.generateAsync({ type: "uint8array" }));
+    const userNotes = await reopened.file("README_2.txt")?.async("string");
+    const manifestTxt = await reopened.file("README.txt")?.async("string");
+    assert.ok(userNotes?.includes("important user notes"));
+    assert.ok(manifestTxt?.includes("NotebookLM Export"));
+  });
+
+  it("Finding #15 & #20: rejects trailing-dot/multi-dot hostnames and enforces manual redirects + byte caps in accounts/bulkImport", async () => {
+    assert.equal(isAllowedYouTubeHost("www.youtube.com."), false);
+    assert.equal(isHostExactOrSubdomain("chatgpt.com.", ["chatgpt.com"]), false);
+    assert.equal(isSafeHttpsUrl("https://notebooklm.google.com."), false);
+    assert.equal(isSafeHttpUrl("http://example.com."), false);
+    assert.equal(isSafeHttpUrl("http://localhost../"), false);
+
+    // Streaming byte cap cancels oversized chunked reader
+    let cancelled = false;
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(64).fill(65));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fakeOversizedResp = new Response(oversizedStream, { status: 200 });
+    await assert.rejects(
+      () => readResponseTextWithCap(fakeOversizedResp, 100),
+      /exceeded maximum allowed size/i
+    );
+    assert.equal(cancelled, true);
+
+    // Verify accounts.ts and bulkImport.ts enforce redirect: 'manual' and reject 302 redirects
+    const prevFetch = globalThis.fetch;
+    const seenRedirects: Array<string | undefined> = [];
+    try {
+      (globalThis as unknown as { fetch: typeof fetch }).fetch = (async (
+        _input: RequestInfo | URL,
+        init?: RequestInit
+      ) => {
+        seenRedirects.push(init?.redirect);
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://evil.example/redirect" },
+        });
+      }) as typeof fetch;
+
+      const acctRes = await listGoogleAccounts();
+      assert.equal(acctRes.accounts.length, 0);
+      assert.ok(acctRes.error?.toLowerCase().includes("redirect"));
+
+      await assert.rejects(
+        () => parseRSSFeed("https://example.com/feed.xml"),
+        /redirect/i
+      );
+
+      assert.deepEqual(seenRedirects, ["manual", "manual"]);
+    } finally {
+      (globalThis as unknown as { fetch: typeof fetch }).fetch = prevFetch;
     }
   });
 });

@@ -4,10 +4,13 @@
  * Manages multiple parallel browser sessions for NotebookLM with:
  * - Synchronous capacity reservation via core/session-lifecycle.ts (`decideSessionAdmission`)
  *   BEFORE any `await`, strictly enforcing `active + pending <= maxSessions`
- * - Clean `closing` / `closed` gate awaiting all in-flight session startups so
- *   `closeAllSessions()` leaves ZERO orphan sessions or browsers
- * - Separation of visibility-mode switches (`shutdown: false`, preserves cleanup timer)
- *   from terminal server shutdown (`shutdown: true`, clears timer & permanently closes)
+ * - Per-sessionId async serialization queue (`sessionQueues`) + atomic slot swap across
+ *   delete+close+recreate so concurrent same-ID URL replacements cannot double-reserve,
+ *   breach maxSessions, overwrite active sessions, or leak orphans
+ * - Single-flight drain-looping `closeAllSessions({ shutdown })` awaiting ALL tracked
+ *   in-flight operations (`inFlightOps`) so zero orphans can survive shutdown
+ * - Per-call `BrowserOptions` / `overrideHeadless` forwarding via `applyBrowserOptions`
+ *   without mutating global `CONFIG`
  * - Strict NotebookLM HTTPS URL validation on all sessions
  */
 
@@ -15,7 +18,12 @@ import { randomBytes } from "node:crypto";
 import { AuthManager } from "../auth/auth-manager.js";
 import { BrowserSession } from "./browser-session.js";
 import { SharedContextManager } from "./shared-context-manager.js";
-import { CONFIG } from "../config.js";
+import {
+  applyBrowserOptions,
+  CONFIG,
+  type BrowserOptions,
+  type Config,
+} from "../config.js";
 import { log } from "../utils/logger.js";
 import type { SessionInfo } from "../types.js";
 import { decideSessionAdmission } from "../core/session-lifecycle.js";
@@ -44,14 +52,17 @@ export class SessionManager {
   private sharedContextManager: SharedContextManager;
   private sessionFactory: SessionFactory;
   private sessions: Map<string, BrowserSession> = new Map();
-  private pendingSessions: Map<string, Promise<BrowserSession>> = new Map();
   private reservedIds: Set<string> = new Set();
+  private sessionQueues: Map<string, Promise<unknown>> = new Map();
+  private inFlightOps: Set<Promise<unknown>> = new Set();
   private maxSessions: number;
   private sessionTimeout: number;
   private cleanupInterval?: NodeJS.Timeout;
   private closing = false;
   private closed = false;
+  private pendingShutdown = false;
   private modeSwitchPromise: Promise<void> | null = null;
+  private closeAllPromise: Promise<void> | null = null;
 
   constructor(authManager: AuthManager, options: SessionManagerOptions = {}) {
     this.authManager = authManager;
@@ -95,81 +106,77 @@ export class SessionManager {
     return this.closed;
   }
 
+  private resolveVisibilityOverride(
+    overrideHeadless?: boolean,
+    browserOptions?: BrowserOptions
+  ): boolean | undefined {
+    if (overrideHeadless !== undefined) {
+      return overrideHeadless;
+    }
+    if (browserOptions?.show !== undefined) {
+      return browserOptions.show;
+    }
+    if (browserOptions?.headless !== undefined) {
+      return !browserOptions.headless;
+    }
+    return undefined;
+  }
+
+  private registerSessionOp<T>(sessionId: string, op: Promise<T>): Promise<T> {
+    this.sessionQueues.set(sessionId, op);
+    this.inFlightOps.add(op);
+    const cleanup = () => {
+      this.inFlightOps.delete(op);
+      if (this.sessionQueues.get(sessionId) === op) {
+        this.sessionQueues.delete(sessionId);
+      }
+    };
+    op.then(cleanup, cleanup);
+    return op;
+  }
+
   /**
-   * Get existing session or create a new one with synchronous capacity admission.
+   * Synchronous admission/reservation followed by async browser initialization
+   * for a single serialized turn on `resolvedId`.
    */
-  async getOrCreateSession(
-    sessionId?: string,
-    notebookUrl?: string,
-    overrideHeadless?: boolean
+  private runSerializedGetOrCreate(
+    resolvedId: string,
+    targetUrl: string,
+    resolvedShowBrowser: boolean | undefined,
+    effectiveConfig: Config
   ): Promise<BrowserSession> {
     if (this.closing || this.closed) {
-      throw new Error("SessionManager is closing or closed");
+      return Promise.reject(new Error("SessionManager is closing or closed"));
     }
 
-    const rawUrl = (notebookUrl || CONFIG.notebookUrl || "").trim();
-    if (!rawUrl) {
-      throw new Error("Notebook URL is required to create a session");
-    }
-    const urlCheck = validateUrlForProfile(rawUrl, "notebooklm");
-    if (!urlCheck.ok || !urlCheck.normalizedUrl) {
-      throw new Error(urlCheck.error || "Invalid NotebookLM URL");
-    }
-    const targetUrl = urlCheck.normalizedUrl;
-
-    if (sessionId !== undefined && !isValidSessionId(sessionId)) {
-      throw new Error("Invalid session ID format");
-    }
-
-    const resolvedId = sessionId ?? this.generateSessionId();
-
-    // Serialize headless visibility mode switch cleanly without killing the cleanup timer
-    if (
-      overrideHeadless !== undefined &&
-      this.sharedContextManager.needsHeadlessModeChange(overrideHeadless)
-    ) {
-      if (!this.modeSwitchPromise) {
-        log.warning(
-          "🔄 Browser visibility changed - closing sessions to recreate browser context..."
-        );
-        this.modeSwitchPromise = this.closeAllSessions({ shutdown: false }).finally(
-          () => {
-            this.modeSwitchPromise = null;
-          }
-        );
-      }
-      await this.modeSwitchPromise;
-      if (this.closing || this.closed) {
-        throw new Error("SessionManager is closing or closed");
-      }
-    }
-
-    // Join in-flight creation for the same sessionId
-    const inFlight = this.pendingSessions.get(resolvedId);
-    if (inFlight) {
-      const existing = await inFlight;
-      if (existing.notebookUrl === targetUrl && !this.closing && !this.closed) {
-        existing.updateActivity();
-        return existing;
-      }
-    }
-
-    // Reuse existing session if found
     const existing = this.sessions.get(resolvedId);
     if (existing) {
-      if (existing.notebookUrl !== targetUrl) {
-        log.warning(`♻️  Replacing session ${resolvedId} with new notebook URL`);
-        this.sessions.delete(resolvedId);
-        try {
-          await existing.close();
-        } catch (error) {
-          log.warning(`  ⚠️  Error closing replaced session ${resolvedId}: ${error}`);
+      if (existing.notebookUrl === targetUrl) {
+        if (
+          effectiveConfig !== CONFIG &&
+          typeof existing.setRuntimeConfig === "function"
+        ) {
+          existing.setRuntimeConfig(effectiveConfig, resolvedShowBrowser);
         }
-      } else {
         existing.updateActivity();
         log.success(`♻️  Reusing existing session ${resolvedId}`);
-        return existing;
+        return Promise.resolve(existing);
       }
+
+      // Same-ID URL replacement: atomically transfer slot from `sessions` -> `reservedIds`
+      // SYNCHRONOUSLY before awaiting `existing.close()` so active + pending never drops
+      // and no concurrent caller can double-reserve or breach maxSessions.
+      log.warning(`♻️  Replacing session ${resolvedId} with new notebook URL`);
+      this.sessions.delete(resolvedId);
+      this.reservedIds.add(resolvedId);
+
+      return this.completeReservedCreation(
+        resolvedId,
+        targetUrl,
+        resolvedShowBrowser,
+        effectiveConfig,
+        existing
+      );
     }
 
     // Synchronous capacity gate BEFORE any await!
@@ -183,15 +190,16 @@ export class SessionManager {
     );
 
     if (decision === "reject_closing") {
-      throw new Error("SessionManager is closing or closed");
+      return Promise.reject(new Error("SessionManager is closing or closed"));
     }
     if (decision === "reject_capacity") {
-      throw new Error(
-        `Max sessions (${this.maxSessions}) reached and no evictable sessions available`
+      return Promise.reject(
+        new Error(
+          `Max sessions (${this.maxSessions}) reached and no evictable sessions available`
+        )
       );
     }
 
-    // Reserve slot SYNCHRONOUSLY before awaiting eviction or browser init
     let evictedSession: BrowserSession | null = null;
     if (decision === "evict_then_admit") {
       const oldestId = evictableCandidates[0];
@@ -200,14 +208,31 @@ export class SessionManager {
       log.warning(`🗑️  Evicting oldest session ${oldestId} to free capacity`);
     }
 
+    // Reserve slot SYNCHRONOUSLY before awaiting eviction or browser init
     this.reservedIds.add(resolvedId);
 
-    const creationPromise = (async (): Promise<BrowserSession> => {
-      if (evictedSession) {
+    return this.completeReservedCreation(
+      resolvedId,
+      targetUrl,
+      resolvedShowBrowser,
+      effectiveConfig,
+      evictedSession
+    );
+  }
+
+  private completeReservedCreation(
+    resolvedId: string,
+    targetUrl: string,
+    resolvedShowBrowser: boolean | undefined,
+    effectiveConfig: Config,
+    sessionToCloseFirst: BrowserSession | null
+  ): Promise<BrowserSession> {
+    return (async (): Promise<BrowserSession> => {
+      if (sessionToCloseFirst) {
         try {
-          await evictedSession.close();
+          await sessionToCloseFirst.close();
         } catch (error) {
-          log.warning(`  ⚠️  Error closing evicted session: ${error}`);
+          log.warning(`  ⚠️  Error closing replaced/evicted session: ${error}`);
         }
       }
 
@@ -215,7 +240,10 @@ export class SessionManager {
         throw new Error("SessionManager closed before session initialization");
       }
 
-      await this.sharedContextManager.getOrCreateContext(overrideHeadless);
+      await this.sharedContextManager.getOrCreateContext(
+        resolvedShowBrowser,
+        effectiveConfig !== CONFIG ? effectiveConfig : undefined
+      );
 
       if (this.closing || this.closed) {
         throw new Error("SessionManager closed during context initialization");
@@ -229,7 +257,10 @@ export class SessionManager {
       );
 
       try {
-        await session.init();
+        await session.init({
+          overrideHeadless: resolvedShowBrowser,
+          config: effectiveConfig,
+        });
       } catch (err) {
         await session.close().catch(() => undefined);
         throw err;
@@ -241,6 +272,12 @@ export class SessionManager {
         throw new Error("SessionManager closed while session was initializing");
       }
 
+      // Defensive guard: never silently overwrite an existing active session
+      const unexpectedExisting = this.sessions.get(resolvedId);
+      if (unexpectedExisting && unexpectedExisting !== session) {
+        await unexpectedExisting.close().catch(() => undefined);
+      }
+
       this.sessions.set(resolvedId, session);
       log.success(
         `✅ Session ${resolvedId} created (${this.sessions.size}/${this.maxSessions} active)`
@@ -248,17 +285,115 @@ export class SessionManager {
       return session;
     })().finally(() => {
       this.reservedIds.delete(resolvedId);
-      this.pendingSessions.delete(resolvedId);
     });
+  }
 
-    this.pendingSessions.set(resolvedId, creationPromise);
-    return creationPromise;
+  /**
+   * Get existing session or create a new one with synchronous capacity admission
+   * and per-sessionId serialization across concurrent replacements.
+   */
+  getOrCreateSession(
+    sessionId?: string,
+    notebookUrl?: string,
+    overrideHeadless?: boolean,
+    browserOptions?: BrowserOptions
+  ): Promise<BrowserSession> {
+    if (this.closing || this.closed) {
+      return Promise.reject(new Error("SessionManager is closing or closed"));
+    }
+
+    const rawUrl = (notebookUrl || CONFIG.notebookUrl || "").trim();
+    if (!rawUrl) {
+      return Promise.reject(new Error("Notebook URL is required to create a session"));
+    }
+    const urlCheck = validateUrlForProfile(rawUrl, "notebooklm");
+    if (!urlCheck.ok || !urlCheck.normalizedUrl) {
+      return Promise.reject(new Error(urlCheck.error || "Invalid NotebookLM URL"));
+    }
+    const targetUrl = urlCheck.normalizedUrl;
+
+    if (sessionId !== undefined && !isValidSessionId(sessionId)) {
+      return Promise.reject(new Error("Invalid session ID format"));
+    }
+
+    const resolvedId = sessionId ?? this.generateSessionId();
+    const resolvedShowBrowser = this.resolveVisibilityOverride(
+      overrideHeadless,
+      browserOptions
+    );
+    const effectiveConfig =
+      browserOptions !== undefined || resolvedShowBrowser !== undefined
+        ? applyBrowserOptions(browserOptions, resolvedShowBrowser)
+        : CONFIG;
+
+    const needsModeSwitch =
+      resolvedShowBrowser !== undefined &&
+      this.sharedContextManager.needsHeadlessModeChange(resolvedShowBrowser);
+
+    if (needsModeSwitch) {
+      if (!this.modeSwitchPromise) {
+        log.warning(
+          "🔄 Browser visibility changed - closing sessions to recreate browser context..."
+        );
+        this.modeSwitchPromise = this.closeAllSessions({ shutdown: false }).finally(
+          () => {
+            this.modeSwitchPromise = null;
+          }
+        );
+      }
+      const modeWait = this.modeSwitchPromise;
+      const priorAfterSwitch = this.sessionQueues.get(resolvedId);
+      const op = (async (): Promise<BrowserSession> => {
+        await modeWait;
+        if (priorAfterSwitch) {
+          await priorAfterSwitch.catch(() => undefined);
+        }
+        return this.runSerializedGetOrCreate(
+          resolvedId,
+          targetUrl,
+          resolvedShowBrowser,
+          effectiveConfig
+        );
+      })();
+      return this.registerSessionOp(resolvedId, op);
+    }
+
+    // If another operation is already in-flight for the EXACT same sessionId,
+    // serialize behind it so we never double-reserve, overwrite pendingSessions,
+    // or leak an unclosed orphan session.
+    const prior = this.sessionQueues.get(resolvedId);
+    if (prior) {
+      const chained = prior
+        .then(
+          () => undefined,
+          () => undefined
+        )
+        .then(() =>
+          this.runSerializedGetOrCreate(
+            resolvedId,
+            targetUrl,
+            resolvedShowBrowser,
+            effectiveConfig
+          )
+        );
+      return this.registerSessionOp(resolvedId, chained);
+    }
+
+    // Fast path for uncontended sessionId: runs capacity check & slot reservation SYNCHRONOUSLY!
+    const op = this.runSerializedGetOrCreate(
+      resolvedId,
+      targetUrl,
+      resolvedShowBrowser,
+      effectiveConfig
+    );
+    return this.registerSessionOp(resolvedId, op);
   }
 
   private getEvictableSessionIds(): string[] {
     const candidates: Array<{ id: string; createdAt: number }> = [];
     for (const [id, session] of this.sessions.entries()) {
-      if (session.getState() !== "busy") {
+      const state = typeof session.getState === "function" ? session.getState() : "ready";
+      if (state !== "busy") {
         candidates.push({ id, createdAt: session.createdAt });
       }
     }
@@ -271,23 +406,31 @@ export class SessionManager {
   }
 
   async closeSession(sessionId: string): Promise<boolean> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      log.warning(`⚠️  Session ${sessionId} not found`);
-      return false;
-    }
+    const prior = this.sessionQueues.get(sessionId);
+    const runClose = async (): Promise<boolean> => {
+      if (prior) {
+        await prior.catch(() => undefined);
+      }
+      const session = this.sessions.get(sessionId);
+      if (!session) {
+        log.warning(`⚠️  Session ${sessionId} not found`);
+        return false;
+      }
 
-    this.sessions.delete(sessionId);
-    try {
-      await session.close();
-    } catch (error) {
-      log.warning(`  ⚠️  Error closing session ${sessionId}: ${error}`);
-    }
+      this.sessions.delete(sessionId);
+      try {
+        await session.close();
+      } catch (error) {
+        log.warning(`  ⚠️  Error closing session ${sessionId}: ${error}`);
+      }
 
-    log.success(
-      `✅ Session ${sessionId} closed (${this.sessions.size}/${this.maxSessions} active)`
-    );
-    return true;
+      log.success(
+        `✅ Session ${sessionId} closed (${this.sessions.size}/${this.maxSessions} active)`
+      );
+      return true;
+    };
+
+    return this.registerSessionOp(sessionId, runClose());
   }
 
   async closeSessionsForNotebook(url: string): Promise<number> {
@@ -295,12 +438,8 @@ export class SessionManager {
 
     for (const [sessionId, session] of Array.from(this.sessions.entries())) {
       if (session.notebookUrl === url) {
-        this.sessions.delete(sessionId);
-        try {
-          await session.close();
-        } catch (error) {
-          log.warning(`  ⚠️  Error closing ${sessionId}: ${error}`);
-        } finally {
+        const closed = await this.closeSession(sessionId);
+        if (closed) {
           closedCount++;
         }
       }
@@ -313,7 +452,8 @@ export class SessionManager {
     const inactiveIds: string[] = [];
 
     for (const [sessionId, session] of this.sessions.entries()) {
-      if (session.getState() !== "busy" && session.isExpired(this.sessionTimeout)) {
+      const state = typeof session.getState === "function" ? session.getState() : "ready";
+      if (state !== "busy" && session.isExpired(this.sessionTimeout)) {
         inactiveIds.push(sessionId);
       }
     }
@@ -324,14 +464,7 @@ export class SessionManager {
 
     let cleaned = 0;
     for (const sessionId of inactiveIds) {
-      const session = this.sessions.get(sessionId);
-      if (!session) continue;
-      this.sessions.delete(sessionId);
-      try {
-        await session.close();
-      } catch (error) {
-        log.warning(`  ⚠️  Error cleaning up ${sessionId}: ${error}`);
-      } finally {
+      if (await this.closeSession(sessionId)) {
         cleaned++;
       }
     }
@@ -344,15 +477,15 @@ export class SessionManager {
 
   /**
    * Close all sessions and the shared context.
-   * - shutdown: true (default) permanently closes the manager and clears the cleanup timer.
-   * - shutdown: false (used for headless mode switch / re_auth) closes sessions & releases
-   *   the shared context while keeping the manager reusable and cleanup timer alive.
+   * Single-flight drain-looping across ALL tracked in-flight operations so concurrent
+   * `{ shutdown: false }` and `{ shutdown: true }` calls never return early with orphans.
    */
   async closeAllSessions(options: { readonly shutdown?: boolean } = {}): Promise<void> {
     const shutdown = options.shutdown ?? true;
 
     this.closing = true;
     if (shutdown) {
+      this.pendingShutdown = true;
       this.closed = true;
       if (this.cleanupInterval) {
         clearInterval(this.cleanupInterval);
@@ -360,31 +493,50 @@ export class SessionManager {
       }
     }
 
-    // Await all in-flight session creations so none can finish after close
-    const pendingSnapshot = Array.from(this.pendingSessions.values());
-    if (pendingSnapshot.length > 0) {
-      await Promise.allSettled(pendingSnapshot);
-    }
-
-    // Drain and close every active session
-    const activeEntries = Array.from(this.sessions.entries());
-    this.sessions.clear();
-
-    for (const [sessionId, session] of activeEntries) {
-      try {
-        await session.close();
-      } catch (error) {
-        log.warning(`  ⚠️  Error closing ${sessionId}: ${error}`);
+    if (this.closeAllPromise) {
+      await this.closeAllPromise;
+      if (this.pendingShutdown) {
+        await this.sharedContextManager.closeContext({ shutdown: true });
       }
+      return;
     }
 
-    await this.sharedContextManager.closeContext({ shutdown });
+    const drain = async (): Promise<void> => {
+      // Drain ALL in-flight async operations (replacements, creations, closes) AND active sessions
+      while (this.inFlightOps.size > 0 || this.sessions.size > 0) {
+        if (this.inFlightOps.size > 0) {
+          await Promise.allSettled(Array.from(this.inFlightOps));
+        }
 
-    if (!shutdown && !this.closed) {
-      this.closing = false;
-    }
+        if (this.sessions.size > 0) {
+          const activeEntries = Array.from(this.sessions.entries());
+          this.sessions.clear();
+          for (const [sessionId, session] of activeEntries) {
+            try {
+              await session.close();
+            } catch (error) {
+              log.warning(`  ⚠️  Error closing ${sessionId}: ${error}`);
+            }
+          }
+        }
+      }
 
-    log.success("✅ All sessions closed");
+      await this.sharedContextManager.closeContext({
+        shutdown: this.pendingShutdown || shutdown,
+      });
+
+      if (!this.pendingShutdown && !this.closed) {
+        this.closing = false;
+      }
+
+      log.success("✅ All sessions closed");
+    };
+
+    this.closeAllPromise = drain().finally(() => {
+      this.closeAllPromise = null;
+    });
+
+    await this.closeAllPromise;
   }
 
   getAllSessionsInfo(): SessionInfo[] {

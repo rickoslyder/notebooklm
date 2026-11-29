@@ -5,6 +5,7 @@
  */
 
 import os from "node:os";
+import envPaths from "env-paths";
 import { SessionManager } from "../session/session-manager.js";
 import { AuthManager } from "../auth/auth-manager.js";
 import { NotebookLibrary } from "../library/notebook-library.js";
@@ -14,7 +15,7 @@ import type {
   NotebookEntry,
   UpdateNotebookInput,
 } from "../library/types.js";
-import { CONFIG, type BrowserOptions } from "../config.js";
+import { applyBrowserOptions, CONFIG, type BrowserOptions } from "../config.js";
 import { log } from "../utils/logger.js";
 import type {
   AskQuestionResult,
@@ -24,6 +25,7 @@ import type {
 import { RateLimitError } from "../errors.js";
 import { CleanupManager } from "../utils/cleanup-manager.js";
 import {
+  isValidEntityId,
   isValidNotebookId,
   SECURITY_LIMITS,
   validateUrlForProfile,
@@ -45,11 +47,18 @@ export class ToolHandlers {
   private sessionManager: SessionManager;
   private authManager: AuthManager;
   private library: NotebookLibrary;
+  private fetchImpl?: typeof fetch;
 
-  constructor(sessionManager: SessionManager, authManager: AuthManager, library: NotebookLibrary) {
+  constructor(
+    sessionManager: SessionManager,
+    authManager: AuthManager,
+    library: NotebookLibrary,
+    options?: { readonly fetchImpl?: typeof fetch }
+  ) {
     this.sessionManager = sessionManager;
     this.authManager = authManager;
     this.library = library;
+    this.fetchImpl = options?.fetchImpl;
   }
 
   private buildNotebookUrl(notebookId: string): string {
@@ -136,11 +145,12 @@ export class ToolHandlers {
 
       const overrideHeadless = this.resolveShowBrowserOverride(browser_options, show_browser);
 
-      // Get or create session (with headless override without mutating global CONFIG)
+      // Get or create session (with headless & browser_options applied per-session without mutating global CONFIG)
       const session = await this.sessionManager.getOrCreateSession(
         session_id,
         resolvedNotebookUrl,
-        overrideHeadless
+        overrideHeadless,
+        browser_options
       );
 
       // Progress: Asking question
@@ -252,8 +262,7 @@ export class ToolHandlers {
         data: result,
       };
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] list_sessions failed: ${errorMessage}`);
       return {
         success: false,
@@ -294,8 +303,7 @@ export class ToolHandlers {
         };
       }
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] close_session failed: ${errorMessage}`);
       return {
         success: false,
@@ -338,8 +346,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] reset_session failed: ${errorMessage}`);
       return {
         success: false,
@@ -401,8 +408,7 @@ export class ToolHandlers {
         data: result,
       };
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] get_health failed: ${errorMessage}`);
       return {
         success: false,
@@ -454,7 +460,12 @@ export class ToolHandlers {
       await sendProgress?.("Opening browser window...", 2, 10);
 
       // Perform setup with progress updates (no global CONFIG mutation)
-      const success = await this.authManager.performSetup(sendProgress, overrideShowBrowser);
+      const effectiveConfig = applyBrowserOptions(browser_options, show_browser);
+      const success = await this.authManager.performSetup(
+        sendProgress,
+        overrideShowBrowser,
+        effectiveConfig
+      );
 
       const durationSeconds = (Date.now() - startTime) / 1000;
 
@@ -541,7 +552,12 @@ export class ToolHandlers {
       // 3. Perform fresh setup
       await sendProgress?.("Starting fresh authentication...", 3, 12);
       log.info("  🌐 Starting fresh authentication setup...");
-      const success = await this.authManager.performSetup(sendProgress, overrideShowBrowser);
+      const effectiveConfig = applyBrowserOptions(browser_options, show_browser);
+      const success = await this.authManager.performSetup(
+        sendProgress,
+        overrideShowBrowser,
+        effectiveConfig
+      );
 
       const durationSeconds = (Date.now() - startTime) / 1000;
 
@@ -826,7 +842,14 @@ export class ToolHandlers {
     log.info(`  Confirm: ${confirm}`);
     log.info(`  Preserve Library: ${preserve_library}`);
 
-    const cleanupManager = new CleanupManager();
+    const defaultCurrentPaths = envPaths("notebooklm-mcp", { suffix: "" });
+    const cleanupManager = new CleanupManager({
+      currentPaths: {
+        ...defaultCurrentPaths,
+        data: CONFIG.dataDir,
+        config: CONFIG.configDir,
+      },
+    });
 
     try {
       // Always run in deep mode
@@ -881,7 +904,7 @@ export class ToolHandlers {
         };
       }
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] cleanup_data failed: ${errorMessage}`);
       return {
         success: false,
@@ -971,7 +994,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] create_notebook failed: ${errorMessage}`);
       return {
         success: false,
@@ -1361,7 +1384,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] add_source failed: ${errorMessage}`);
       return {
         success: false,
@@ -1414,7 +1437,7 @@ export class ToolHandlers {
         data: result,
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] add_sources_bulk failed: ${errorMessage}`);
       return {
         success: false,
@@ -1456,7 +1479,7 @@ export class ToolHandlers {
         data: { sources },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] list_notebook_sources failed: ${errorMessage}`);
       return {
         success: false,
@@ -1495,7 +1518,7 @@ export class ToolHandlers {
         data: { notebooks },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] list_all_notebooks failed: ${errorMessage}`);
       return {
         success: false,
@@ -1535,8 +1558,8 @@ export class ToolHandlers {
       }
 
       // Fetch playlist videos
-      const { fetchPlaylistVideosInBrowser } = await import("../utils/youtube-parser.js");
-      const playlistInfo = await fetchPlaylistVideosInBrowser(page, playlist_url, max_videos);
+      const { fetchPlaylistVideos } = await import("../utils/youtube-parser.js");
+      const playlistInfo = await fetchPlaylistVideos(playlist_url, max_videos, this.fetchImpl);
 
       if (playlistInfo.videos.length === 0) {
         return {
@@ -1554,19 +1577,38 @@ export class ToolHandlers {
         url: video.url,
       }));
 
-      const result = await apiClient.addSourcesBulk(notebook_id, sources);
+      // Chunk into batches of SECURITY_LIMITS.maxBulkSources (50) and surface any batch failure
+      const batchSize = SECURITY_LIMITS.maxBulkSources;
+      let importedCount = 0;
+      for (let i = 0; i < sources.length; i += batchSize) {
+        const batch = sources.slice(i, i + batchSize);
+        const batchResult = await apiClient.addSourcesBulk(notebook_id, batch);
+        if (!batchResult.success) {
+          const batchErr = this.formatError(
+            batchResult.errors?.join("; ") || "Bulk source batch failed"
+          );
+          log.error(
+            `❌ [TOOL] import_youtube_playlist batch failed (${importedCount}/${sources.length} imported): ${batchErr}`
+          );
+          return {
+            success: false,
+            error: `Playlist import failed after ${importedCount}/${sources.length} videos: ${batchErr}`,
+          };
+        }
+        importedCount += batch.length;
+      }
 
-      log.success(`✅ [TOOL] import_youtube_playlist completed: ${playlistInfo.videos.length} videos`);
+      log.success(`✅ [TOOL] import_youtube_playlist completed: ${importedCount} videos`);
       return {
         success: true,
         data: {
-          success: result.success,
-          videos_imported: playlistInfo.videos.length,
-          total_in_playlist: playlistInfo.totalVideos || playlistInfo.videos.length,
+          success: true,
+          videos_imported: importedCount,
+          total_in_playlist: playlistInfo.totalVideos || importedCount,
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] import_youtube_playlist failed: ${errorMessage}`);
       return {
         success: false,
@@ -1605,8 +1647,8 @@ export class ToolHandlers {
       }
 
       // Parse RSS feed
-      const { parseRSSFeedInBrowser } = await import("../utils/bulk-import.js");
-      const items = await parseRSSFeedInBrowser(page, feed_url);
+      const { parseRSSFeed } = await import("../utils/bulk-import.js");
+      const items = await parseRSSFeed(feed_url, this.fetchImpl);
 
       if (items.length === 0) {
         return {
@@ -1627,18 +1669,37 @@ export class ToolHandlers {
         url: item.url,
       }));
 
-      const result = await apiClient.addSourcesBulk(notebook_id, sources);
+      // Chunk into batches of SECURITY_LIMITS.maxBulkSources (50) and surface any batch failure
+      const batchSize = SECURITY_LIMITS.maxBulkSources;
+      let importedCount = 0;
+      for (let i = 0; i < sources.length; i += batchSize) {
+        const batch = sources.slice(i, i + batchSize);
+        const batchResult = await apiClient.addSourcesBulk(notebook_id, batch);
+        if (!batchResult.success) {
+          const batchErr = this.formatError(
+            batchResult.errors?.join("; ") || "Bulk source batch failed"
+          );
+          log.error(
+            `❌ [TOOL] import_rss_feed batch failed (${importedCount}/${sources.length} imported): ${batchErr}`
+          );
+          return {
+            success: false,
+            error: `RSS feed import failed after ${importedCount}/${sources.length} items: ${batchErr}`,
+          };
+        }
+        importedCount += batch.length;
+      }
 
-      log.success(`✅ [TOOL] import_rss_feed completed: ${limitedItems.length} items`);
+      log.success(`✅ [TOOL] import_rss_feed completed: ${importedCount} items`);
       return {
         success: true,
         data: {
-          success: result.success,
-          items_imported: limitedItems.length,
+          success: true,
+          items_imported: importedCount,
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] import_rss_feed failed: ${errorMessage}`);
       return {
         success: false,
@@ -1768,7 +1829,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] delete_source failed: ${errorMessage}`);
       return {
         success: false,
@@ -1934,7 +1995,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] delete_notebook_permanently failed: ${errorMessage}`);
       return {
         success: false,
@@ -2135,7 +2196,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] generate_audio_overview failed: ${errorMessage}`);
       return {
         success: false,
@@ -2220,7 +2281,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] get_audio_overview_status failed: ${errorMessage}`);
       return {
         success: false,
@@ -2318,7 +2379,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] rename_notebook failed: ${errorMessage}`);
       return {
         success: false,
@@ -2434,7 +2495,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] rename_source failed: ${errorMessage}`);
       return {
         success: false,
@@ -2524,7 +2585,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] get_notebook_details failed: ${errorMessage}`);
       return {
         success: false,
@@ -2668,7 +2729,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] download_audio_overview failed: ${errorMessage}`);
       return {
         success: false,
@@ -2758,7 +2819,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] get_share_link failed: ${errorMessage}`);
       return {
         success: false,
@@ -2893,7 +2954,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] export_chat_history failed: ${errorMessage}`);
       return {
         success: false,
@@ -3029,7 +3090,7 @@ export class ToolHandlers {
         error: "Could not find note creation interface. Make sure the notebook has a Notes/Studio section.",
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] create_note failed: ${errorMessage}`);
       return {
         success: false,
@@ -3113,7 +3174,7 @@ export class ToolHandlers {
         },
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] list_notes failed: ${errorMessage}`);
       return {
         success: false,
@@ -3136,6 +3197,10 @@ export class ToolHandlers {
     log.info(`  Note ID: ${note_id}`);
 
     try {
+      if (!isValidEntityId(note_id)) {
+        throw new Error("Invalid note_id format");
+      }
+
       // Get or create session for this notebook
       const notebookUrl = this.buildNotebookUrl(notebook_id);
       const session = await this.sessionManager.getOrCreateSession(undefined, notebookUrl);
@@ -3220,10 +3285,24 @@ export class ToolHandlers {
         };
       }
 
-      // Try right-click context menu
-      const noteElement = page.locator(`[data-note-id="${note_id}"], [data-id="${note_id}"]`).first();
-      if (await noteElement.isVisible({ timeout: 1000 }).catch(() => false)) {
-        await noteElement.click({ button: 'right' });
+      // Try right-click context menu using safe exact attribute comparison (zero CSS selector interpolation)
+      const noteBounds = await page.evaluate((targetId: string) => {
+        const candidates = document.querySelectorAll("[data-note-id], [data-id]");
+        for (const el of candidates) {
+          if (
+            el.getAttribute("data-note-id") === targetId ||
+            el.getAttribute("data-id") === targetId
+          ) {
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            }
+          }
+        }
+        return null;
+      }, note_id);
+      if (noteBounds) {
+        await page.mouse.click(noteBounds.x, noteBounds.y, { button: "right" });
         await page.waitForTimeout(500);
 
         const deleteOption = await page.evaluate(() => {
@@ -3256,7 +3335,7 @@ export class ToolHandlers {
         error: "Could not find delete button for the note",
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage = this.formatError(error);
       log.error(`❌ [TOOL] delete_note failed: ${errorMessage}`);
       return {
         success: false,

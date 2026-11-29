@@ -114,10 +114,13 @@ export function generateSafeFilename(
  */
 export function formatAllSources(
   sources: SourceContent[],
-  format: 'md' | 'txt' | 'json'
+  format: 'md' | 'txt' | 'json',
+  options?: { readonly reservedNames?: readonly string[] }
 ): Map<string, string> {
   const files = new Map<string, string>();
-  const usedLower = new Set<string>();
+  const usedLower = new Set<string>(
+    (options?.reservedNames ?? []).map((name) => name.toLowerCase())
+  );
 
   sources.forEach((source) => {
     const baseFilename = generateSafeFilename(source.name, format);

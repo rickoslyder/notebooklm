@@ -115,15 +115,28 @@ export const SECURITY_LIMITS = {
 export const ALLOWED_PROFILES = ["minimal", "standard", "full"] as const;
 export type AllowedProfile = (typeof ALLOWED_PROFILES)[number];
 
+function hasInvalidHostnameDots(hostname: string): boolean {
+  return (
+    !hostname ||
+    hostname.startsWith(".") ||
+    hostname.endsWith(".") ||
+    hostname.includes("..")
+  );
+}
+
 /**
- * Exact hostname or subdomain suffix check (prevents evil-example.com matching example.com).
+ * Exact hostname or subdomain suffix check (prevents evil-example.com matching example.com
+ * and rejects trailing/leading/consecutive dot hostnames).
  */
 export function isHostInAllowlist(
   hostname: string,
   exactHosts: readonly string[],
   suffixes: readonly string[] = []
 ): boolean {
-  const normalized = hostname.toLowerCase().replace(/\.$/, "");
+  if (hasInvalidHostnameDots(hostname)) {
+    return false;
+  }
+  const normalized = hostname.toLowerCase();
   if (exactHosts.includes(normalized)) {
     return true;
   }
@@ -132,11 +145,123 @@ export function isHostInAllowlist(
   );
 }
 
+function isPrivateIpv4Octets(a: number, b: number): boolean {
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224
+  );
+}
+
+function parseDottedIpv4(raw: string): [number, number, number, number] | null {
+  const ipv4Match = raw.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!ipv4Match) return null;
+  const octets = ipv4Match.slice(1).map((part) => {
+    if (part.length > 1 && part.startsWith("0")) return -1;
+    return Number.parseInt(part, 10);
+  });
+  if (octets.some((n) => n < 0 || n > 255)) {
+    return null;
+  }
+  return [octets[0], octets[1], octets[2], octets[3]];
+}
+
+function expandIpv6ToGroups(ip: string): number[] | null {
+  const withoutZone = ip.split("%")[0].toLowerCase();
+  // Convert embedded IPv4 tail (e.g. ::ffff:127.0.0.1) to two 16-bit hex groups
+  let normalized = withoutZone;
+  const lastColon = normalized.lastIndexOf(":");
+  if (lastColon !== -1 && normalized.slice(lastColon + 1).includes(".")) {
+    const ipv4 = parseDottedIpv4(normalized.slice(lastColon + 1));
+    if (!ipv4) return null;
+    const hi = ((ipv4[0] << 8) | ipv4[1]).toString(16);
+    const lo = ((ipv4[2] << 8) | ipv4[3]).toString(16);
+    normalized = `${normalized.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
+  const parts = normalized.split("::");
+  if (parts.length > 2) return null;
+
+  const left = parts[0] ? parts[0].split(":") : [];
+  const right = parts.length === 2 && parts[1] ? parts[1].split(":") : [];
+
+  const missing = 8 - (left.length + right.length);
+  if (parts.length === 1 && missing !== 0) return null;
+  if (parts.length === 2 && missing < 1) return null;
+
+  const full = [
+    ...left,
+    ...Array.from({ length: Math.max(0, missing) }, () => "0"),
+    ...right,
+  ];
+  if (full.length !== 8) return null;
+
+  const groups: number[] = [];
+  for (const g of full) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    groups.push(Number.parseInt(g, 16));
+  }
+  return groups;
+}
+
+/**
+ * Validate a resolved IPv4 or IPv6 address (e.g., from DNS lookup) against private,
+ * loopback, link-local, ULA, multicast, NAT64, documentation, and IPv4-mapped ranges.
+ * Fails closed (returns true) for any malformed or non-global address.
+ */
+export function isPrivateOrLoopbackIp(ip: string): boolean {
+  const raw = ip.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!raw) return true;
+
+  if (raw.includes(":")) {
+    const groups = expandIpv6ToGroups(raw);
+    if (!groups) return true;
+
+    // IPv4-mapped ::ffff:0:0/96
+    if (
+      groups[0] === 0 &&
+      groups[1] === 0 &&
+      groups[2] === 0 &&
+      groups[3] === 0 &&
+      groups[4] === 0 &&
+      groups[5] === 0xffff
+    ) {
+      const a = (groups[6] >> 8) & 0xff;
+      const b = groups[6] & 0xff;
+      return isPrivateIpv4Octets(a, b);
+    }
+
+    // Fail-closed: allow ONLY public global unicast 2000::/3 excluding special-purpose prefixes
+    const first = groups[0];
+    if ((first & 0xe000) !== 0x2000) {
+      return true;
+    }
+    // 2001:db8::/32 (documentation), 2001::/32 (Teredo), 2002::/16 (6to4)
+    if (first === 0x2001 && (groups[1] === 0x0db8 || groups[1] === 0x0000)) {
+      return true;
+    }
+    if (first === 0x2002) {
+      return true;
+    }
+    return false;
+  }
+
+  const ipv4 = parseDottedIpv4(raw);
+  if (!ipv4) return true;
+  return isPrivateIpv4Octets(ipv4[0], ipv4[1]);
+}
+
 /**
  * Detect private, loopback, link-local, metadata, or obfuscated numeric hostnames.
  */
 export function isPrivateOrLoopbackHost(hostname: string): boolean {
-  const raw = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const raw = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (!raw) return true;
 
   if (
@@ -150,21 +275,9 @@ export function isPrivateOrLoopbackHost(hostname: string): boolean {
     return true;
   }
 
-  // IPv6 literals (contains colon)
+  // Reject raw IPv6 literals for external URL inputs
   if (raw.includes(":")) {
-    if (
-      raw === "::1" ||
-      raw === "::" ||
-      raw.startsWith("fe80:") ||
-      raw.startsWith("fc") ||
-      raw.startsWith("fd") ||
-      raw.startsWith("ff") ||
-      raw.startsWith("::ffff:") ||
-      raw.startsWith("0:0:0:0:0:0:0:")
-    ) {
-      return true;
-    }
-    return true; // Reject raw IPv6 literals for external fetches
+    return true;
   }
 
   // Obfuscated single-integer IPv4 or hex/octal IPv4 (e.g. 2130706433, 0x7f000001, 0177.0.0.1)
@@ -174,29 +287,11 @@ export function isPrivateOrLoopbackHost(hostname: string): boolean {
 
   const ipv4Match = raw.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4Match) {
-    const octets = ipv4Match.slice(1).map((part) => {
-      // Reject octal-like leading zeros (e.g. 0177.0.0.1)
-      if (part.length > 1 && part.startsWith("0")) return -1;
-      return Number.parseInt(part, 10);
-    });
-    if (octets.some((n) => n < 0 || n > 255)) {
+    const octets = parseDottedIpv4(raw);
+    if (!octets) {
       return true;
     }
-    const [a, b] = octets;
-    if (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 198 && (b === 18 || b === 19)) ||
-      a >= 224
-    ) {
-      return true;
-    }
-    return false;
+    return isPrivateIpv4Octets(octets[0], octets[1]);
   }
 
   // Dotted hex or octal segments (e.g. 0x7f.0.0.1 or 0177.0.0.1)
@@ -259,6 +354,12 @@ export function validateUrlForProfile(
   }
 
   const host = parsed.hostname.toLowerCase();
+  if (hasInvalidHostnameDots(host)) {
+    return {
+      ok: false,
+      error: "Invalid hostname format (trailing, leading, or consecutive dots are not allowed)",
+    };
+  }
   if (isPrivateOrLoopbackHost(host)) {
     return { ok: false, error: "Private, loopback, or link-local hosts are not allowed" };
   }
@@ -305,5 +406,15 @@ export function isValidSessionId(id: string): boolean {
     id.length > 0 &&
     id.length <= SECURITY_LIMITS.maxSessionIdLen &&
     /^[a-zA-Z0-9_-]+$/.test(id)
+  );
+}
+
+export function isValidEntityId(id: string): boolean {
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    id.length <= 256 &&
+    /^[a-zA-Z0-9._-]+$/.test(id) &&
+    !id.includes("..")
   );
 }

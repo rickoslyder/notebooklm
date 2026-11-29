@@ -7,6 +7,7 @@
 
 import { z } from "zod";
 import {
+  isValidEntityId,
   isValidNotebookId,
   isValidSessionId,
   SECURITY_LIMITS,
@@ -26,6 +27,16 @@ const sessionIdSchema = z
   .min(1, "session_id is required")
   .max(SECURITY_LIMITS.maxSessionIdLen)
   .refine(isValidSessionId, "Invalid session_id format");
+
+const entityIdSchema = z
+  .string()
+  .trim()
+  .min(1, "ID is required")
+  .max(256)
+  .refine(
+    isValidEntityId,
+    "Invalid ID format (only alphanumeric characters, '.', '_', '-' allowed)"
+  );
 
 const notebooklmUrlSchema = z
   .string()
@@ -259,7 +270,7 @@ export const TOOL_SCHEMAS = {
   }),
   delete_source: z.object({
     notebook_id: notebookIdSchema,
-    source_id: z.string().trim().min(1).max(256),
+    source_id: entityIdSchema,
   }),
   delete_notebook_permanently: z.object({ notebook_id: notebookIdSchema }),
   generate_audio_overview: z.object({
@@ -273,7 +284,7 @@ export const TOOL_SCHEMAS = {
   }),
   rename_source: z.object({
     notebook_id: notebookIdSchema,
-    source_id: z.string().trim().min(1).max(256),
+    source_id: entityIdSchema,
     new_name: z.string().trim().min(1).max(SECURITY_LIMITS.maxTitleChars),
   }),
   get_notebook_details: z.object({ notebook_id: notebookIdSchema }),
@@ -295,7 +306,7 @@ export const TOOL_SCHEMAS = {
   list_notes: z.object({ notebook_id: notebookIdSchema }),
   delete_note: z.object({
     notebook_id: notebookIdSchema,
-    note_id: z.string().trim().min(1).max(256),
+    note_id: entityIdSchema,
   }),
 } as const;
 

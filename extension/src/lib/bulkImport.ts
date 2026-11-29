@@ -1,7 +1,7 @@
 // Advanced Bulk Import Utilities (hardened URL validation, timeouts, no raw unsafe schemes)
 
 import { isYouTubeVideo, extractPlaylistId } from './youtube';
-import { isSafeHttpUrl, isSafeHttpsUrl } from './security';
+import { isSafeHttpUrl, isSafeHttpsUrl, readResponseTextWithCap } from './security';
 
 export interface BulkImportItem {
   id: string;
@@ -15,22 +15,41 @@ export interface BulkImportItem {
 
 const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
 const MAX_FEED_ITEMS = 200;
+const MAX_BULK_RESPONSE_BYTES = 10 * 1024 * 1024; // 10 MiB
 
 async function fetchTextWithTimeout(
   url: string,
-  timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS
+  timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
+  maxBytes: number = MAX_BULK_RESPONSE_BYTES
 ): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, {
       method: 'GET',
+      redirect: 'manual',
       signal: controller.signal,
     });
+    if (
+      response.type === 'opaqueredirect' ||
+      (response.status >= 300 && response.status < 400)
+    ) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Ignore cancel error
+      }
+      throw new Error(`Unexpected redirect status ${response.status}`);
+    }
     if (!response.ok) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Ignore cancel error
+      }
       throw new Error(`Request failed with status ${response.status}`);
     }
-    return await response.text();
+    return await readResponseTextWithCap(response, maxBytes);
   } finally {
     clearTimeout(timer);
   }

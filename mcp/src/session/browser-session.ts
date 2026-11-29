@@ -13,7 +13,7 @@ import {
   waitForLatestAnswer,
   snapshotAllResponses,
 } from "../utils/page-utils.js";
-import { CONFIG } from "../config.js";
+import { CONFIG, type Config } from "../config.js";
 import { log } from "../utils/logger.js";
 import type { SessionInfo, ProgressCallback } from "../types.js";
 import { RateLimitError } from "../errors.js";
@@ -32,6 +32,11 @@ function isClosedTargetError(error: unknown): boolean {
   );
 }
 
+export interface BrowserSessionInitOptions {
+  readonly overrideHeadless?: boolean;
+  readonly config?: Config;
+}
+
 export class BrowserSession {
   public readonly sessionId: string;
   public readonly notebookUrl: string;
@@ -46,6 +51,9 @@ export class BrowserSession {
   private state: SessionState = "idle";
   private initPromise: Promise<void> | null = null;
   private navCleanup: (() => void) | null = null;
+  private overrideHeadless: boolean | undefined = undefined;
+  private runtimeConfig: Config = CONFIG;
+  private workQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
     sessionId: string,
@@ -68,6 +76,31 @@ export class BrowserSession {
     return this.state;
   }
 
+  getRuntimeConfig(): Config {
+    return this.runtimeConfig;
+  }
+
+  setRuntimeConfig(config: Config, overrideHeadless?: boolean): void {
+    this.runtimeConfig = config;
+    if (overrideHeadless !== undefined) {
+      this.overrideHeadless = overrideHeadless;
+    }
+  }
+
+  private enqueueWork<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.workQueue.then(() => {
+      if (this.isClosingOrClosed()) {
+        throw new Error(`Session ${this.sessionId} is closing or closed`);
+      }
+      return task();
+    });
+    this.workQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
   private isClosingOrClosed(): boolean {
     return this.state === "closing" || isTerminalSessionState(this.state);
   }
@@ -83,7 +116,14 @@ export class BrowserSession {
     return next;
   }
 
-  async init(): Promise<void> {
+  async init(options?: BrowserSessionInitOptions): Promise<void> {
+    if (options?.overrideHeadless !== undefined) {
+      this.overrideHeadless = options.overrideHeadless;
+    }
+    if (options?.config !== undefined) {
+      this.runtimeConfig = options.config;
+    }
+
     if (isTerminalSessionState(this.state) || this.state === "closing") {
       throw new Error(`Session ${this.sessionId} is closing or closed`);
     }
@@ -107,14 +147,20 @@ export class BrowserSession {
     log.info(`🚀 Initializing session ${this.sessionId}...`);
 
     try {
-      this.context = await this.sharedContextManager.getOrCreateContext();
+      this.context = await this.sharedContextManager.getOrCreateContext(
+        this.overrideHeadless,
+        this.runtimeConfig
+      );
 
       try {
         this.page = await this.context.newPage();
       } catch (err: unknown) {
         if (isClosedTargetError(err)) {
           log.warning("  ♻️  Context was closed. Recreating and retrying newPage...");
-          this.context = await this.sharedContextManager.getOrCreateContext();
+          this.context = await this.sharedContextManager.getOrCreateContext(
+            this.overrideHeadless,
+            this.runtimeConfig
+          );
           this.page = await this.context.newPage();
         } else {
           throw err;
@@ -126,13 +172,28 @@ export class BrowserSession {
         throw new Error(`Session ${this.sessionId} closed during initialization`);
       }
 
+      if (
+        this.runtimeConfig.viewport &&
+        typeof this.page.setViewportSize === "function" &&
+        (this.runtimeConfig.viewport.width !== CONFIG.viewport.width ||
+          this.runtimeConfig.viewport.height !== CONFIG.viewport.height)
+      ) {
+        try {
+          await this.page.setViewportSize(this.runtimeConfig.viewport);
+        } catch {
+          // Ignore viewport resize errors on mock pages
+        }
+      }
+
       log.info(`  🌐 Navigating to: ${this.notebookUrl}`);
       await this.page.goto(this.notebookUrl, {
         waitUntil: "domcontentloaded",
-        timeout: CONFIG.browserTimeout,
+        timeout: this.runtimeConfig.browserTimeout,
       });
 
-      await randomDelay(2000, 3000);
+      if (this.runtimeConfig.stealthEnabled && this.runtimeConfig.stealthRandomDelays) {
+        await randomDelay(2000, 3000);
+      }
 
       const isAuthenticated = await this.authManager.validateCookiesExpiry(
         this.context
@@ -343,95 +404,119 @@ export class BrowserSession {
   }
 
   async ask(question: string, sendProgress?: ProgressCallback): Promise<string> {
-    const askOnce = async (): Promise<string> => {
-      if (this.state !== "ready" || !this.page || !this.context || this.isPageClosedSafe()) {
-        if (this.state === "ready" || this.state === "busy") {
-          this.transition("crash");
+    return this.enqueueWork(async () => {
+      const askOnce = async (): Promise<string> => {
+        if (this.isClosingOrClosed()) {
+          throw new Error(`Session ${this.sessionId} is closing or closed`);
         }
-        await this.init();
-      }
+        if (this.state !== "ready" || !this.page || !this.context || this.isPageClosedSafe()) {
+          if (this.state === "ready") {
+            this.transition("crash");
+          }
+          await this.init();
+        }
 
-      this.transition("begin_work");
-      try {
-        const page = this.page!;
-        const context = this.context!;
+        if (this.isClosingOrClosed()) {
+          throw new Error(`Session ${this.sessionId} is closing or closed`);
+        }
 
-        await sendProgress?.("Verifying authentication...", 2, 5);
-        const isAuth = await this.authManager.validateCookiesExpiry(context);
-        if (!isAuth) {
-          await sendProgress?.("Re-authenticating session...", 2, 5);
-          const reAuthSuccess = await this.ensureAuthenticated();
-          if (!reAuthSuccess) {
-            throw new Error("Failed to re-authenticate session");
+        this.transition("begin_work");
+        try {
+          const page = this.page!;
+          const context = this.context!;
+
+          await sendProgress?.("Verifying authentication...", 2, 5);
+          const isAuth = await this.authManager.validateCookiesExpiry(context);
+          if (!isAuth) {
+            await sendProgress?.("Re-authenticating session...", 2, 5);
+            const reAuthSuccess = await this.ensureAuthenticated();
+            if (!reAuthSuccess) {
+              throw new Error("Failed to re-authenticate session");
+            }
+          }
+
+          const existingResponses = await snapshotAllResponses(page);
+          const inputSelector = await this.findChatInput();
+          if (!inputSelector) {
+            throw new Error(
+              "Could not find visible chat input element. Please check if the notebook page has loaded correctly."
+            );
+          }
+
+          await sendProgress?.("Typing question with human-like behavior...", 2, 5);
+          if (this.runtimeConfig.stealthEnabled && this.runtimeConfig.stealthHumanTyping) {
+            await humanType(page, inputSelector, question, {
+              withTypos: true,
+              wpm: Math.max(this.runtimeConfig.typingWpmMin, this.runtimeConfig.typingWpmMax),
+            });
+          } else {
+            await page.fill(inputSelector, question);
+          }
+
+          if (this.runtimeConfig.stealthEnabled && this.runtimeConfig.stealthRandomDelays) {
+            await randomDelay(
+              Math.max(0, this.runtimeConfig.minDelayMs),
+              Math.max(this.runtimeConfig.minDelayMs, this.runtimeConfig.maxDelayMs, 500)
+            );
+          }
+          await sendProgress?.("Submitting question...", 3, 5);
+          await page.keyboard.press("Enter");
+          if (this.runtimeConfig.stealthEnabled && this.runtimeConfig.stealthRandomDelays) {
+            await randomDelay(1000, 1500);
+          }
+
+          await sendProgress?.(
+            "Waiting for NotebookLM response (streaming detection active)...",
+            3,
+            5
+          );
+          const answer = await waitForLatestAnswer(page, {
+            question,
+            timeoutMs: Math.max(this.runtimeConfig.browserTimeout, 120000),
+            pollIntervalMs: 1000,
+            ignoreTexts: existingResponses,
+            debug: false,
+          });
+
+          if (!answer) {
+            throw new Error("Timeout waiting for response from NotebookLM");
+          }
+
+          if (await this.detectRateLimitError()) {
+            throw new RateLimitError(
+              "NotebookLM rate limit reached (50 queries/day for free accounts)"
+            );
+          }
+
+          this.messageCount++;
+          this.updateActivity();
+          return answer;
+        } finally {
+          if (this.state === "busy") {
+            this.transition("end_work");
           }
         }
+      };
 
-        const existingResponses = await snapshotAllResponses(page);
-        const inputSelector = await this.findChatInput();
-        if (!inputSelector) {
-          throw new Error(
-            "Could not find visible chat input element. Please check if the notebook page has loaded correctly."
-          );
-        }
-
-        await sendProgress?.("Typing question with human-like behavior...", 2, 5);
-        await humanType(page, inputSelector, question, {
-          withTypos: true,
-          wpm: Math.max(CONFIG.typingWpmMin, CONFIG.typingWpmMax),
-        });
-
-        await randomDelay(500, 1000);
-        await sendProgress?.("Submitting question...", 3, 5);
-        await page.keyboard.press("Enter");
-        await randomDelay(1000, 1500);
-
-        await sendProgress?.(
-          "Waiting for NotebookLM response (streaming detection active)...",
-          3,
-          5
-        );
-        const answer = await waitForLatestAnswer(page, {
-          question,
-          timeoutMs: 120000,
-          pollIntervalMs: 1000,
-          ignoreTexts: existingResponses,
-          debug: false,
-        });
-
-        if (!answer) {
-          throw new Error("Timeout waiting for response from NotebookLM");
-        }
-
-        if (await this.detectRateLimitError()) {
-          throw new RateLimitError(
-            "NotebookLM rate limit reached (50 queries/day for free accounts)"
-          );
-        }
-
-        this.messageCount++;
-        this.updateActivity();
-        return answer;
-      } finally {
-        if (this.state === "busy") {
-          this.transition("end_work");
-        }
-      }
-    };
-
-    try {
-      return await askOnce();
-    } catch (error: unknown) {
-      if (isClosedTargetError(error) && !isTerminalSessionState(this.state) && this.state !== "closing") {
-        log.warning("  ♻️  Detected closed page/context. Recovering session and retrying ask...");
-        if (this.state === "ready" || this.state === "busy") {
-          this.transition("crash");
-        }
-        await this.closePageSafely();
-        await this.init();
+      try {
         return await askOnce();
+      } catch (error: unknown) {
+        if (
+          isClosedTargetError(error) &&
+          !isTerminalSessionState(this.state) &&
+          this.state !== "closing"
+        ) {
+          log.warning("  ♻️  Detected closed page/context. Recovering session and retrying ask...");
+          if (this.state === "ready" || this.state === "busy") {
+            this.transition("crash");
+          }
+          await this.closePageSafely();
+          await this.init();
+          return await askOnce();
+        }
+        throw error;
       }
-      throw error;
-    }
+    });
   }
 
   private async findChatInput(): Promise<string | null> {
@@ -531,41 +616,55 @@ export class BrowserSession {
   }
 
   async reset(): Promise<void> {
-    const resetOnce = async (): Promise<void> => {
-      if (this.state !== "ready" || !this.page || this.isPageClosedSafe()) {
-        if (this.state === "ready" || this.state === "busy") {
-          this.transition("crash");
+    return this.enqueueWork(async () => {
+      const resetOnce = async (): Promise<void> => {
+        if (this.isClosingOrClosed()) {
+          throw new Error(`Session ${this.sessionId} is closing or closed`);
         }
-        await this.init();
-      }
-      this.transition("begin_work");
-      try {
-        await this.page!.reload({ waitUntil: "domcontentloaded" });
-        await randomDelay(2000, 3000);
-        await this.waitForNotebookLMReady();
-        this.messageCount = 0;
-        this.updateActivity();
-      } finally {
-        if (this.state === "busy") {
-          this.transition("end_work");
+        if (this.state !== "ready" || !this.page || this.isPageClosedSafe()) {
+          if (this.state === "ready") {
+            this.transition("crash");
+          }
+          await this.init();
         }
-      }
-    };
+        if (this.isClosingOrClosed()) {
+          throw new Error(`Session ${this.sessionId} is closing or closed`);
+        }
+        this.transition("begin_work");
+        try {
+          await this.page!.reload({ waitUntil: "domcontentloaded" });
+          if (this.runtimeConfig.stealthEnabled && this.runtimeConfig.stealthRandomDelays) {
+            await randomDelay(2000, 3000);
+          }
+          await this.waitForNotebookLMReady();
+          this.messageCount = 0;
+          this.updateActivity();
+        } finally {
+          if (this.state === "busy") {
+            this.transition("end_work");
+          }
+        }
+      };
 
-    try {
-      await resetOnce();
-    } catch (error: unknown) {
-      if (isClosedTargetError(error) && !isTerminalSessionState(this.state) && this.state !== "closing") {
-        if (this.state === "ready" || this.state === "busy") {
-          this.transition("crash");
-        }
-        await this.closePageSafely();
-        await this.init();
+      try {
         await resetOnce();
-        return;
+      } catch (error: unknown) {
+        if (
+          isClosedTargetError(error) &&
+          !isTerminalSessionState(this.state) &&
+          this.state !== "closing"
+        ) {
+          if (this.state === "ready" || this.state === "busy") {
+            this.transition("crash");
+          }
+          await this.closePageSafely();
+          await this.init();
+          await resetOnce();
+          return;
+        }
+        throw error;
       }
-      throw error;
-    }
+    });
   }
 
   async close(): Promise<void> {

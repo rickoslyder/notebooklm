@@ -2,6 +2,7 @@
 
 import { extractMainContent, extractFullPage } from '../lib/extraction';
 import { extractPageLinks, type BulkImportItem } from '../lib/bulkImport';
+import { isAuthorizedRuntimeSender } from '../lib/security';
 import { elementPicker } from './elementPicker';
 import { detectAndParse } from '../lib/parsers';
 import type { ExtractionResult, Source } from '../types';
@@ -20,7 +21,7 @@ import '../content-scripts/ui/styles.css';
 let currentPlatform: PlatformConfig | null = null;
 
 chrome.runtime.onMessage.addListener((request: unknown, sender, sendResponse) => {
-  if (sender.id && chrome.runtime?.id && sender.id !== chrome.runtime.id) {
+  if (!isAuthorizedRuntimeSender(sender, chrome.runtime?.id)) {
     return;
   }
   if (!request || typeof request !== 'object' || Array.isArray(request)) {

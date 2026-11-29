@@ -89,10 +89,10 @@ theorem admission_rejects_when_closing
     decideSessionAdmission active pending max true evict = .reject_closing := by
   simp [decideSessionAdmission]
 
--- 18: Admission capacity safety (admit implies strict headroom; evict_then_admit implies exact full + evictable)
+-- 18: Admission capacity safety (admit_new implies strict headroom; evict_then_admit implies exact full + evictable)
 theorem admission_admit_preserves_capacity
     (active pending max evict : Nat) (closing : Bool) :
-    decideSessionAdmission active pending max closing evict = .admit ->
+    decideSessionAdmission active pending max closing evict = .admit_new ->
       closing = false ∧ active + pending + 1 <= max := by
   intro h
   cases closing
@@ -132,9 +132,13 @@ theorem auth_authenticated_requires_authenticating :
   cases s <;> cases e <;> simp [nextAuthState] at h
   exact ⟨rfl, rfl⟩
 
--- 21: Auth clear_auth total reset (from every auth state, clear_auth lands in unauthenticated)
+-- 21: Auth clear_auth & reset total resets (from every auth state, including authenticating, both land in unauthenticated)
 theorem auth_clear_always_unauthenticates :
     ∀ s : AuthState, nextAuthState s .clear_auth = some .unauthenticated := by
+  intro s; cases s <;> decide
+
+theorem auth_reset_always_unauthenticates :
+    ∀ s : AuthState, nextAuthState s .reset = some .unauthenticated := by
   intro s; cases s <;> decide
 
 -- 22: Auth epoch commit anti-staleness (commits iff exact epoch match)

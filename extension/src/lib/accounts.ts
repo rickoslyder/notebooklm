@@ -1,6 +1,8 @@
 // Google Multi-Account Management
 
-import { isSafeHttpsUrl } from './security';
+import { isSafeHttpsUrl, readResponseTextWithCap } from './security';
+
+const MAX_ACCOUNTS_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB
 
 export interface GoogleAccount {
   name: string;
@@ -44,15 +46,33 @@ export async function listGoogleAccounts(): Promise<AccountListResponse> {
       {
         method: 'GET',
         credentials: 'include',
+        redirect: 'manual',
         signal: controller.signal,
       }
     );
 
+    if (
+      response.type === 'opaqueredirect' ||
+      (response.status >= 300 && response.status < 400)
+    ) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Ignore cancel error
+      }
+      return { accounts: [], error: 'Unexpected redirect while fetching accounts' };
+    }
+
     if (!response.ok) {
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Ignore cancel error
+      }
       return { accounts: [], error: 'Failed to fetch accounts' };
     }
 
-    const text = await response.text();
+    const text = await readResponseTextWithCap(response, MAX_ACCOUNTS_RESPONSE_BYTES);
     const postMessageMatch = /postMessage\('(.+)',\s*'https:/gm.exec(text);
 
     if (!postMessageMatch || !postMessageMatch[1]) {

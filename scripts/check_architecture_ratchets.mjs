@@ -45,13 +45,20 @@ const BANNED_DOM_PROPS = new Set([
   "innerHTML",
   "outerHTML",
   "dangerouslySetInnerHTML",
+  "insertAdjacentHTML",
+  "srcdoc",
+  "createContextualFragment",
 ]);
 
 const BANNED_DOC_METHODS = new Set(["write", "writeln"]);
 
+const GLOBAL_OBJECTS = new Set(["globalThis", "window", "self"]);
+
 export const FORBIDDEN_LEAN_TOKENS = new Set([
   "sorry",
+  "admit",
   "axiom",
+  "example",
   "native_decide",
   "sorryAx",
   "ofReduceBool",
@@ -76,6 +83,132 @@ function getLineNumberFromOffset(text, offset) {
   return line;
 }
 
+function unwrapExpr(expr) {
+  let cur = expr;
+  while (cur) {
+    if (ts.isParenthesizedExpression(cur)) {
+      cur = cur.expression;
+    } else if (
+      ts.isAsExpression(cur) ||
+      ts.isTypeAssertionExpression(cur) ||
+      ts.isNonNullExpression(cur) ||
+      (typeof ts.isSatisfiesExpression === "function" && ts.isSatisfiesExpression(cur))
+    ) {
+      cur = cur.expression;
+    } else if (
+      ts.isBinaryExpression(cur) &&
+      cur.operatorToken.kind === ts.SyntaxKind.CommaToken
+    ) {
+      cur = cur.right;
+    } else {
+      break;
+    }
+  }
+  return cur;
+}
+
+function getStaticPropertyKey(nameNode) {
+  if (!nameNode) return null;
+  if (ts.isIdentifier(nameNode) || ts.isStringLiteralLike(nameNode)) {
+    return nameNode.text;
+  }
+  if (ts.isComputedPropertyName(nameNode)) {
+    const inner = unwrapExpr(nameNode.expression);
+    if (inner && ts.isStringLiteralLike(inner)) {
+      return inner.text;
+    }
+  }
+  return null;
+}
+
+function isInsideTypeContext(node) {
+  let cur = node.parent;
+  let child = node;
+  while (cur) {
+    if (ts.isTypeNode(cur)) {
+      return true;
+    }
+    if (
+      ts.isInterfaceDeclaration(cur) ||
+      ts.isTypeParameterDeclaration(cur)
+    ) {
+      return true;
+    }
+    if (ts.isTypeAliasDeclaration(cur) && cur.type === child) {
+      return true;
+    }
+    if (ts.isImportClause(cur) && cur.isTypeOnly) {
+      return true;
+    }
+    if (ts.isImportSpecifier(cur) && cur.isTypeOnly) {
+      return true;
+    }
+    child = cur;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function isDeclarationOrNonValueIdentifier(node) {
+  const parent = node.parent;
+  if (!parent) return false;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return true;
+  if (ts.isPropertyAssignment(parent) && parent.name === node) return true;
+  if (ts.isPropertyDeclaration(parent) && parent.name === node) return true;
+  if (ts.isPropertySignature(parent) && parent.name === node) return true;
+  if (ts.isMethodDeclaration(parent) && parent.name === node) return true;
+  if (ts.isMethodSignature(parent) && parent.name === node) return true;
+  if (ts.isGetAccessorDeclaration(parent) && parent.name === node) return true;
+  if (ts.isSetAccessorDeclaration(parent) && parent.name === node) return true;
+  if (ts.isFunctionDeclaration(parent) && parent.name === node) return true;
+  if (ts.isFunctionExpression(parent) && parent.name === node) return true;
+  if (ts.isClassDeclaration(parent) && parent.name === node) return true;
+  if (ts.isClassExpression(parent) && parent.name === node) return true;
+  if (ts.isVariableDeclaration(parent) && parent.name === node) return true;
+  if (ts.isParameter(parent) && parent.name === node) return true;
+  if (ts.isEnumMember(parent) && parent.name === node) return true;
+  if (ts.isBindingElement(parent) && (parent.name === node || parent.propertyName === node)) {
+    return true;
+  }
+  if (
+    ts.isImportSpecifier(parent) ||
+    ts.isExportSpecifier(parent) ||
+    ts.isImportClause(parent) ||
+    ts.isNamespaceImport(parent) ||
+    ts.isLabeledStatement(parent) ||
+    ts.isBreakOrContinueStatement(parent) ||
+    ts.isJsxAttribute(parent)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isDirectCalleeOrNewTarget(node) {
+  let cur = node;
+  while (cur.parent) {
+    const p = cur.parent;
+    if (
+      ts.isParenthesizedExpression(p) ||
+      ts.isAsExpression(p) ||
+      ts.isTypeAssertionExpression(p) ||
+      ts.isNonNullExpression(p) ||
+      (typeof ts.isSatisfiesExpression === "function" && ts.isSatisfiesExpression(p)) ||
+      (ts.isBinaryExpression(p) &&
+        p.operatorToken.kind === ts.SyntaxKind.CommaToken &&
+        p.right === cur)
+    ) {
+      cur = p;
+      continue;
+    }
+    if ((ts.isCallExpression(p) || ts.isNewExpression(p)) && p.expression === cur) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
 /**
  * TypeScript Compiler API AST audit for a single source file.
  */
@@ -98,36 +231,125 @@ export function checkTypeScriptSource(filePath, sourceText, options = {}) {
     violations.push({ file: filePath, line, col, rule, detail });
   };
 
+  function checkGlobalMemberAccess(node, receiverNode, propName) {
+    const base = unwrapExpr(receiverNode);
+    if (!base || !ts.isIdentifier(base)) return;
+    const objName = base.text;
+
+    if (GLOBAL_OBJECTS.has(objName)) {
+      if (propName === "eval" || propName === "Function") {
+        report(
+          node,
+          "no-dynamic-code",
+          `Indirect \`${objName}.${propName}\` access is forbidden`
+        );
+      } else if (enforceHttpOwner && propName === "fetch") {
+        report(
+          node,
+          "no-raw-fetch",
+          `Raw \`${objName}.fetch\` access is forbidden outside mcp/src/primitives/http-safe.ts`
+        );
+      }
+    }
+
+    if (objName === "document" && BANNED_DOC_METHODS.has(propName)) {
+      report(node, "no-xss-sink", `\`document.${propName}\` is forbidden`);
+    }
+  }
+
   function visit(node) {
     // 1. Explicit `any` keyword
     if (node.kind === ts.SyntaxKind.AnyKeyword) {
       report(node, "no-explicit-any", "Explicit `any` type is forbidden");
     }
 
-    // 2. DOM XSS properties: obj.innerHTML, obj["innerHTML"], JSX dangerouslySetInnerHTML
+    // 2. DOM XSS properties & global dynamic-code/fetch member accesses
     if (ts.isPropertyAccessExpression(node)) {
       const propName = node.name.text;
       if (BANNED_DOM_PROPS.has(propName)) {
         report(node, "no-xss-sink", `Forbidden property access '${propName}'`);
       }
+      checkGlobalMemberAccess(node, node.expression, propName);
     } else if (ts.isElementAccessExpression(node)) {
-      const arg = node.argumentExpression;
-      if (arg && ts.isStringLiteralLike(arg) && BANNED_DOM_PROPS.has(arg.text)) {
-        report(node, "no-xss-sink", `Forbidden indexed property '${arg.text}'`);
+      const arg = unwrapExpr(node.argumentExpression);
+      if (arg && ts.isStringLiteralLike(arg)) {
+        const propName = arg.text;
+        if (BANNED_DOM_PROPS.has(propName)) {
+          report(node, "no-xss-sink", `Forbidden indexed property '${propName}'`);
+        }
+        checkGlobalMemberAccess(node, node.expression, propName);
       }
     } else if (ts.isJsxAttribute(node)) {
       const attrName = node.name.getText(sf);
       if (BANNED_DOM_PROPS.has(attrName)) {
         report(node, "no-xss-sink", `Forbidden JSX attribute '${attrName}'`);
       }
+    } else if (ts.isPropertyAssignment(node)) {
+      const propKey = getStaticPropertyKey(node.name);
+      if (propKey && BANNED_DOM_PROPS.has(propKey)) {
+        report(
+          node,
+          "no-xss-sink",
+          `Forbidden object property '${propKey}' (prevents JSX spread XSS)`
+        );
+      }
+    } else if (ts.isShorthandPropertyAssignment(node)) {
+      const propKey = node.name.text;
+      if (BANNED_DOM_PROPS.has(propKey)) {
+        report(
+          node,
+          "no-xss-sink",
+          `Forbidden shorthand object property '${propKey}' (prevents JSX spread XSS)`
+        );
+      }
+    } else if (ts.isBindingElement(node)) {
+      const propKey = node.propertyName
+        ? getStaticPropertyKey(node.propertyName)
+        : ts.isIdentifier(node.name)
+          ? node.name.text
+          : null;
+      if (propKey && BANNED_DOM_PROPS.has(propKey)) {
+        report(node, "no-xss-sink", `Forbidden destructured DOM property '${propKey}'`);
+      }
     }
 
-    // 3. eval(...), Function(...), document.write(...), raw fetch(...)
+    // Destructuring from globalThis/window/self (e.g. `const { fetch, eval: e } = globalThis`)
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer
+    ) {
+      const initBase = unwrapExpr(node.initializer);
+      if (initBase && ts.isIdentifier(initBase) && GLOBAL_OBJECTS.has(initBase.text)) {
+        for (const el of node.name.elements) {
+          const key = el.propertyName
+            ? getStaticPropertyKey(el.propertyName)
+            : ts.isIdentifier(el.name)
+              ? el.name.text
+              : null;
+          if (key === "eval" || key === "Function") {
+            report(
+              el,
+              "no-dynamic-code",
+              `Destructuring \`${key}\` from \`${initBase.text}\` is forbidden`
+            );
+          } else if (enforceHttpOwner && key === "fetch") {
+            report(
+              el,
+              "no-raw-fetch",
+              `Destructuring \`fetch\` from \`${initBase.text}\` is forbidden outside mcp/src/primitives/http-safe.ts`
+            );
+          }
+        }
+      }
+    }
+
+    // 3. Direct & unwrapped eval(...), Function(...), new Function(...), raw fetch(...)
     if (ts.isCallExpression(node)) {
-      const expr = node.expression;
-      if (ts.isIdentifier(expr)) {
+      const expr = unwrapExpr(node.expression);
+      if (expr && ts.isIdentifier(expr)) {
         if (expr.text === "eval") {
-          report(node, "no-dynamic-code", "Direct `eval()` is forbidden");
+          report(node, "no-dynamic-code", "Direct or indirect `eval()` is forbidden");
         } else if (expr.text === "Function") {
           report(node, "no-dynamic-code", "`Function()` constructor call is forbidden");
         } else if (enforceHttpOwner && expr.text === "fetch") {
@@ -139,46 +361,41 @@ export function checkTypeScriptSource(filePath, sourceText, options = {}) {
         } else if (enforcePureCore && expr.text === "require") {
           report(node, "pure-core-no-io", "`require()` is forbidden in mcp/src/core/");
         }
-      } else if (ts.isPropertyAccessExpression(expr)) {
-        const objText = expr.expression.getText(sf);
-        const prop = expr.name.text;
-        if (
-          (objText === "globalThis" || objText === "window" || objText === "self") &&
-          (prop === "eval" || prop === "Function")
-        ) {
-          report(node, "no-dynamic-code", `Indirect \`${objText}.${prop}()\` is forbidden`);
-        }
-        if (
-          enforceHttpOwner &&
-          (objText === "globalThis" || objText === "window" || objText === "self") &&
-          prop === "fetch"
-        ) {
-          report(
-            node,
-            "no-raw-fetch",
-            `Raw \`${objText}.fetch()\` is forbidden outside mcp/src/primitives/http-safe.ts`
-          );
-        }
-        if (objText === "document" && BANNED_DOC_METHODS.has(prop)) {
-          report(node, "no-xss-sink", `\`document.${prop}()\` is forbidden`);
-        }
       }
 
       // Dynamic import(...) inside pure core
-      if (enforcePureCore && expr.kind === ts.SyntaxKind.ImportKeyword) {
+      if (enforcePureCore && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
         report(node, "pure-core-no-io", "Dynamic `import()` is forbidden in mcp/src/core/");
       }
     } else if (ts.isNewExpression(node)) {
-      const expr = node.expression;
-      if (ts.isIdentifier(expr) && expr.text === "Function") {
+      const expr = unwrapExpr(node.expression);
+      if (expr && ts.isIdentifier(expr) && expr.text === "Function") {
         report(node, "no-dynamic-code", "`new Function()` is forbidden");
-      } else if (
-        ts.isPropertyAccessExpression(expr) &&
-        expr.name.text === "Function" &&
-        (expr.expression.getText(sf) === "globalThis" ||
-          expr.expression.getText(sf) === "window")
-      ) {
-        report(node, "no-dynamic-code", "`new globalThis.Function()` is forbidden");
+      }
+    }
+
+    // Value-position identifier aliases (e.g., `const f = fetch;`, `const F = Function;`, `const e = eval;`)
+    if (
+      ts.isIdentifier(node) &&
+      (node.text === "eval" ||
+        node.text === "Function" ||
+        (enforceHttpOwner && node.text === "fetch")) &&
+      !isInsideTypeContext(node) &&
+      !isDeclarationOrNonValueIdentifier(node) &&
+      !isDirectCalleeOrNewTarget(node)
+    ) {
+      if (node.text === "eval" || node.text === "Function") {
+        report(
+          node,
+          "no-dynamic-code",
+          `Value-position reference/alias to \`${node.text}\` is forbidden`
+        );
+      } else {
+        report(
+          node,
+          "no-raw-fetch",
+          "Value-position reference/alias to `fetch` is forbidden outside mcp/src/primitives/http-safe.ts"
+        );
       }
     }
 
@@ -366,6 +583,43 @@ export function lexLeanAndFindForbiddenTokens(source) {
     return -1;
   }
 
+  /**
+   * Match Lean 4 interpolated strings with ANY `<ident>!<ws/comments>*"..."`
+   * (e.g., `s!"..."`, `s! "..."`, `m! "..."`, `f!"..."`, `f! \n "..."`).
+   * Returns `{ quoteIdx, identToken }` or `null` if not an interpolated string start.
+   */
+  function tryMatchInterpolatedString(startIdx) {
+    if (!isIdentStart(source[startIdx])) return null;
+    if (startIdx > 0 && isIdentPart(source[startIdx - 1])) return null;
+
+    let j = startIdx;
+    while (j < n && /[A-Za-z0-9_']/.test(source[j])) {
+      j++;
+    }
+    if (j >= n || source[j] !== "!") return null;
+    // Reject `!=` operator
+    if (source[j + 1] === "=") return null;
+    const identToken = source.slice(startIdx, j);
+    j++; // past '!'
+
+    // Skip intervening whitespace and comments between `<ident>!` and opening `"`
+    while (j < n) {
+      if (/\s/.test(source[j])) {
+        j++;
+      } else if (source[j] === "-" && source[j + 1] === "-") {
+        j = skipLineComment(j);
+      } else if (source[j] === "/" && source[j + 1] === "-") {
+        j = skipBlockComment(j);
+      } else {
+        break;
+      }
+    }
+    if (j < n && source[j] === '"') {
+      return { quoteIdx: j, identToken };
+    }
+    return null;
+  }
+
   function scanRegion(startIdx, stopOnBrace) {
     let i = startIdx;
     let braceDepth = stopOnBrace ? 1 : 0;
@@ -411,15 +665,14 @@ export function lexLeanAndFindForbiddenTokens(source) {
         }
       }
 
-      // Interpolated string s!"..." or m!"..."
-      if (
-        (ch === "s" || ch === "m") &&
-        source[i + 1] === "!" &&
-        source[i + 2] === '"' &&
-        (i === 0 || !isIdentPart(source[i - 1]))
-      ) {
-        i = scanInterpolatedString(i + 2);
-        continue;
+      // Interpolated string <ident>!<whitespace/comments>*"..." (s!"...", s! "...", m! "...", f!"...", etc.)
+      if (isIdentStart(ch)) {
+        const interp = tryMatchInterpolatedString(i);
+        if (interp) {
+          recordToken(interp.identToken, i);
+          i = scanInterpolatedString(interp.quoteIdx);
+          continue;
+        }
       }
 
       // Normal string literal "..."
@@ -609,7 +862,7 @@ export function runAllRatchets(repoRoot = REPO_ROOT, options = {}) {
     }
   }
 
-  // 7. Toolchain & TLA+ v1.7.4 pin checks
+  // 7. Toolchain, warningAsError, & TLA+ v1.7.4 pin checks
   const toolchainFile = path.join(repoRoot, "formal", "lean", "lean-toolchain");
   if (
     !fs.existsSync(toolchainFile) ||
@@ -621,6 +874,20 @@ export function runAllRatchets(repoRoot = REPO_ROOT, options = {}) {
       col: 1,
       rule: "lean-toolchain-pin",
       detail: "Expected leanprover/lean4:v4.16.0",
+    });
+  }
+
+  const lakefileToml = path.join(repoRoot, "formal", "lean", "lakefile.toml");
+  if (
+    !fs.existsSync(lakefileToml) ||
+    !fs.readFileSync(lakefileToml, "utf-8").includes("-DwarningAsError=true")
+  ) {
+    failures.push({
+      file: "formal/lean/lakefile.toml",
+      line: 1,
+      col: 1,
+      rule: "lean-warning-as-error",
+      detail: "formal/lean/lakefile.toml must enforce -DwarningAsError=true",
     });
   }
 

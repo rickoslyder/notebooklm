@@ -9,7 +9,7 @@ import type { BrowserContext, ElementHandle, Page } from "patchright";
 import fsp from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { CONFIG, NOTEBOOKLM_AUTH_URL } from "../config.js";
+import { CONFIG, NOTEBOOKLM_AUTH_URL, type Config } from "../config.js";
 import { log } from "../utils/logger.js";
 import {
   humanType,
@@ -89,6 +89,7 @@ export class AuthManager {
   private authState: AuthState = "unauthenticated";
   private authEpoch = 0;
   private inFlightAuth: Promise<boolean> | null = null;
+  private persistenceLock: Promise<void> = Promise.resolve();
 
   constructor(options: AuthManagerOptions = {}) {
     this.browserStateDir = options.browserStateDir ?? CONFIG.browserStateDir;
@@ -96,6 +97,26 @@ export class AuthManager {
     this.dataDir = options.dataDir ?? CONFIG.dataDir;
     this.stateFilePath = path.join(this.browserStateDir, "state.json");
     this.sessionFilePath = path.join(this.browserStateDir, "session.json");
+  }
+
+  /**
+   * Async mutex serializing all auth disk persistence operations (save, clear,
+   * hardReset, load) so an in-flight atomicWriteFile can never race clearAllAuthData()
+   * and resurrect cleared credentials on disk.
+   */
+  private async withPersistenceLock<T>(fn: () => Promise<T>): Promise<T> {
+    let release!: () => void;
+    const nextGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const previous = this.persistenceLock;
+    this.persistenceLock = previous.then(() => nextGate);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
   }
 
   getAuthState(): AuthState {
@@ -132,63 +153,106 @@ export class AuthManager {
       return false;
     }
 
+    let storageSnapshot: unknown;
     try {
-      const storageSnapshot = await context.storageState();
-
-      // Re-check epoch AFTER await before committing to disk
-      if (!canCommitAuthEpoch(expectedEpoch, this.authEpoch)) {
-        log.warning("⚠️  Aborted stale auth state write after storageState await");
-        return false;
-      }
-
-      await atomicWriteFile(
-        this.stateFilePath,
-        JSON.stringify(storageSnapshot, null, 2),
-        { secret: true }
-      );
-
-      if (page) {
-        try {
-          const sessionStorageData: string = await page.evaluate((): string => {
-            const storage: Record<string, string> = {};
-            for (let i = 0; i < sessionStorage.length; i++) {
-              const key = sessionStorage.key(i);
-              if (key) {
-                storage[key] = sessionStorage.getItem(key) || "";
-              }
-            }
-            return JSON.stringify(storage);
-          });
-
-          if (!canCommitAuthEpoch(expectedEpoch, this.authEpoch)) {
-            log.warning("⚠️  Aborted stale sessionStorage write after page.evaluate");
-            return false;
-          }
-
-          await atomicWriteFile(this.sessionFilePath, sessionStorageData, {
-            secret: true,
-          });
-
-          const parsed = validateSessionStorageJson(JSON.parse(sessionStorageData));
-          const entries = parsed ? Object.keys(parsed).length : 0;
-          log.success(
-            `✅ Browser state saved atomically (0600, sessionStorage: ${entries} entries)`
-          );
-        } catch (error) {
-          log.warning(`⚠️  State saved, but sessionStorage failed: ${error}`);
-        }
-      } else {
-        log.success("✅ Browser state saved atomically (0600)");
-      }
-
-      if (this.authState === "authenticating") {
-        this.transition("auth_ok");
-      }
-      return true;
+      storageSnapshot = await context.storageState();
     } catch (error) {
       log.error(`❌ Failed to save browser state: ${error}`);
       return false;
     }
+
+    if (!canCommitAuthEpoch(expectedEpoch, this.authEpoch)) {
+      log.warning("⚠️  Aborted stale auth state write after storageState await");
+      return false;
+    }
+
+    let sessionStorageData: string | null = null;
+    if (page) {
+      try {
+        sessionStorageData = await page.evaluate((): string => {
+          const storage: Record<string, string> = {};
+          for (let i = 0; i < sessionStorage.length; i++) {
+            const key = sessionStorage.key(i);
+            if (key) {
+              storage[key] = sessionStorage.getItem(key) || "";
+            }
+          }
+          return JSON.stringify(storage);
+        });
+      } catch (error) {
+        log.warning(`⚠️  Could not read sessionStorage before save: ${error}`);
+      }
+    }
+
+    return this.withPersistenceLock(async () => {
+      try {
+        // Re-verify epoch inside the persistence mutex BEFORE writing
+        if (!canCommitAuthEpoch(expectedEpoch, this.authEpoch)) {
+          log.warning("⚠️  Aborted stale auth state write inside persistence lock");
+          return false;
+        }
+
+        await atomicWriteFile(
+          this.stateFilePath,
+          JSON.stringify(storageSnapshot, null, 2),
+          { secret: true }
+        );
+
+        // If a concurrent clear/reset bumped authEpoch while atomicWriteFile was in flight,
+        // immediately remove the stale file while still holding the persistence mutex.
+        if (!canCommitAuthEpoch(expectedEpoch, this.authEpoch)) {
+          await safeRemoveConfined(this.stateFilePath, this.browserStateDir).catch(
+            () => undefined
+          );
+          log.warning("⚠️  Rolled back stale auth state write superseded during disk write");
+          return false;
+        }
+
+        if (sessionStorageData !== null) {
+          try {
+            if (!canCommitAuthEpoch(expectedEpoch, this.authEpoch)) {
+              log.warning("⚠️  Aborted stale sessionStorage write inside persistence lock");
+              return false;
+            }
+
+            await atomicWriteFile(this.sessionFilePath, sessionStorageData, {
+              secret: true,
+            });
+
+            if (!canCommitAuthEpoch(expectedEpoch, this.authEpoch)) {
+              await safeRemoveConfined(this.sessionFilePath, this.browserStateDir).catch(
+                () => undefined
+              );
+              await safeRemoveConfined(this.stateFilePath, this.browserStateDir).catch(
+                () => undefined
+              );
+              return false;
+            }
+
+            const parsed = validateSessionStorageJson(JSON.parse(sessionStorageData));
+            const entries = parsed ? Object.keys(parsed).length : 0;
+            log.success(
+              `✅ Browser state saved atomically (0600, sessionStorage: ${entries} entries)`
+            );
+          } catch (error) {
+            log.warning(`⚠️  State saved, but sessionStorage failed: ${error}`);
+          }
+        } else {
+          log.success("✅ Browser state saved atomically (0600)");
+        }
+
+        if (
+          this.authState === "authenticating" &&
+          canCommitAuthEpoch(expectedEpoch, this.authEpoch)
+        ) {
+          this.transition("auth_ok");
+        }
+        return true;
+      } catch (error) {
+        log.error(`❌ Failed to save browser state: ${error}`);
+        return false;
+      }
+    });
   }
 
   async hasSavedState(): Promise<boolean> {
@@ -208,53 +272,57 @@ export class AuthManager {
   }
 
   async getValidStatePath(): Promise<string | null> {
-    const statePath = this.getStatePath();
-    if (!statePath) {
-      return null;
-    }
-
-    if (await this.isStateExpired()) {
-      log.warning("⚠️  Saved state is expired (>24h old)");
-      log.info("💡 Run setup_auth tool to re-authenticate");
-      if (this.authState === "authenticated") {
-        this.transition("cookies_expired");
+    return this.withPersistenceLock(async () => {
+      const statePath = this.getStatePath();
+      if (!statePath) {
+        return null;
       }
-      return null;
-    }
 
-    // Verify file is valid non-corrupt JSON
-    const parsed = await readJsonSafe(
-      statePath,
-      validateStoredBrowserState,
-      () => null,
-      { quarantineCorrupt: true }
-    );
-    if (!parsed.ok) {
-      log.warning("⚠️  Saved state.json was corrupt and quarantined");
-      this.transition("clear_auth");
-      return null;
-    }
+      if (await this.isStateExpired()) {
+        log.warning("⚠️  Saved state is expired (>24h old)");
+        log.info("💡 Run setup_auth tool to re-authenticate");
+        if (this.authState === "authenticated") {
+          this.transition("cookies_expired");
+        }
+        return null;
+      }
 
-    return statePath;
+      // Verify file is valid non-corrupt JSON
+      const parsed = await readJsonSafe(
+        statePath,
+        validateStoredBrowserState,
+        () => null,
+        { quarantineCorrupt: true }
+      );
+      if (!parsed.ok) {
+        log.warning("⚠️  Saved state.json was corrupt and quarantined");
+        this.transition("clear_auth");
+        return null;
+      }
+
+      return statePath;
+    });
   }
 
   async loadSessionStorage(): Promise<Record<string, string> | null> {
-    const result = await readJsonSafe<Record<string, string> | null>(
-      this.sessionFilePath,
-      validateSessionStorageJson,
-      () => null,
-      { quarantineCorrupt: true }
-    );
-    if (!result.ok || !result.value) {
-      if (result.recovered) {
-        log.warning("⚠️  Corrupt sessionStorage file quarantined");
+    return this.withPersistenceLock(async () => {
+      const result = await readJsonSafe<Record<string, string> | null>(
+        this.sessionFilePath,
+        validateSessionStorageJson,
+        () => null,
+        { quarantineCorrupt: true }
+      );
+      if (!result.ok || !result.value) {
+        if (result.recovered) {
+          log.warning("⚠️  Corrupt sessionStorage file quarantined");
+        }
+        return null;
       }
-      return null;
-    }
-    log.success(
-      `✅ Loaded sessionStorage (${Object.keys(result.value).length} entries)`
-    );
-    return result.value;
+      log.success(
+        `✅ Loaded sessionStorage (${Object.keys(result.value).length} entries)`
+      );
+      return result.value;
+    });
   }
 
   // ============================================================================
@@ -772,20 +840,27 @@ export class AuthManager {
   }
 
   async loadAuthState(context: BrowserContext, statePath: string): Promise<boolean> {
-    const result = await readJsonSafe<StoredBrowserState | null>(
-      statePath,
-      validateStoredBrowserState,
-      () => null,
-      { quarantineCorrupt: true }
-    );
-    if (!result.ok || !result.value) {
+    const loadedState = await this.withPersistenceLock(async () => {
+      const result = await readJsonSafe<StoredBrowserState | null>(
+        statePath,
+        validateStoredBrowserState,
+        () => null,
+        { quarantineCorrupt: true }
+      );
+      if (!result.ok || !result.value) {
+        return null;
+      }
+      return result.value;
+    });
+
+    if (!loadedState) {
       log.error("❌ Failed to load auth state: invalid or corrupt state file");
       return false;
     }
 
     try {
-      await context.addCookies(result.value.cookies);
-      log.success(`✅ Loaded ${result.value.cookies.length} cookies from ${statePath}`);
+      await context.addCookies(loadedState.cookies);
+      log.success(`✅ Loaded ${loadedState.cookies.length} cookies from ${statePath}`);
       return true;
     } catch (error) {
       log.error(`❌ Failed to apply cookies to context: ${error}`);
@@ -799,13 +874,20 @@ export class AuthManager {
    */
   async performSetup(
     sendProgress?: ProgressCallback,
-    overrideHeadless?: boolean
+    overrideHeadless?: boolean,
+    effectiveConfig?: Config
   ): Promise<boolean> {
     if (this.inFlightAuth) {
       return this.inFlightAuth;
     }
 
-    const shouldShowBrowser = overrideHeadless !== undefined ? overrideHeadless : true;
+    const runtimeConfig = effectiveConfig ?? CONFIG;
+    const shouldShowBrowser =
+      overrideHeadless !== undefined
+        ? overrideHeadless
+        : effectiveConfig !== undefined
+          ? !effectiveConfig.headless
+          : true;
     const run = (async (): Promise<boolean> => {
       const { chromium } = await import("patchright");
       let context: BrowserContext | null = null;
@@ -824,7 +906,7 @@ export class AuthManager {
         const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH;
         context = await chromium.launchPersistentContext(this.chromeProfileDir, {
           headless: !shouldShowBrowser,
-          viewport: CONFIG.viewport,
+          viewport: runtimeConfig.viewport,
           locale: "en-US",
           timezoneId: "Europe/Berlin",
           ...(executablePath && { executablePath }),
@@ -881,79 +963,85 @@ export class AuthManager {
     this.transition("clear_auth");
     log.warning("🗑️  Clearing ALL authentication data for account switch...");
 
-    let deletedCount = 0;
+    await this.withPersistenceLock(async () => {
+      let deletedCount = 0;
 
-    try {
-      const files = await fsp.readdir(this.browserStateDir);
-      for (const file of files) {
-        if (file.endsWith(".json")) {
-          const full = path.join(this.browserStateDir, file);
-          if (await safeRemoveConfined(full, this.browserStateDir)) {
+      try {
+        const files = await fsp.readdir(this.browserStateDir);
+        for (const file of files) {
+          if (file.endsWith(".json")) {
+            const full = path.join(this.browserStateDir, file);
+            if (await safeRemoveConfined(full, this.browserStateDir)) {
+              deletedCount++;
+            }
+          }
+        }
+      } catch (error) {
+        log.warning(`  ⚠️  Could not delete state files: ${error}`);
+      }
+
+      try {
+        if (existsSync(this.chromeProfileDir)) {
+          const removed = await safeRemoveConfined(
+            this.chromeProfileDir,
+            path.dirname(this.chromeProfileDir)
+          );
+          if (removed) {
             deletedCount++;
           }
         }
+      } catch (error) {
+        log.warning(`  ⚠️  Could not delete Chrome profile: ${error}`);
       }
-    } catch (error) {
-      log.warning(`  ⚠️  Could not delete state files: ${error}`);
-    }
 
-    try {
-      if (existsSync(this.chromeProfileDir)) {
-        const removed = await safeRemoveConfined(
-          this.chromeProfileDir,
-          path.dirname(this.chromeProfileDir)
-        );
-        if (removed) {
-          deletedCount++;
-        }
-      }
-    } catch (error) {
-      log.warning(`  ⚠️  Could not delete Chrome profile: ${error}`);
-    }
-
-    log.info(`✅ Auth data cleared (${deletedCount} items, epoch=${this.authEpoch})`);
+      log.info(`✅ Auth data cleared (${deletedCount} items, epoch=${this.authEpoch})`);
+    });
   }
 
   async clearState(): Promise<boolean> {
     this.authEpoch++;
     this.transition("clear_auth");
-    try {
-      for (const target of [this.stateFilePath, this.sessionFilePath]) {
-        try {
-          await safeRemoveConfined(target, this.browserStateDir);
-        } catch {
-          // Ignore missing file
+    return this.withPersistenceLock(async () => {
+      try {
+        for (const target of [this.stateFilePath, this.sessionFilePath]) {
+          try {
+            await safeRemoveConfined(target, this.browserStateDir);
+          } catch {
+            // Ignore missing file
+          }
         }
+        log.success("✅ Authentication state cleared");
+        return true;
+      } catch (error) {
+        log.error(`❌ Failed to clear state: ${error}`);
+        return false;
       }
-      log.success("✅ Authentication state cleared");
-      return true;
-    } catch (error) {
-      log.error(`❌ Failed to clear state: ${error}`);
-      return false;
-    }
+    });
   }
 
   async hardResetState(): Promise<boolean> {
     this.authEpoch++;
     this.transition("reset");
-    try {
-      let deletedCount = 0;
+    return this.withPersistenceLock(async () => {
       try {
-        const files = await fsp.readdir(this.browserStateDir);
-        for (const file of files) {
-          const target = path.join(this.browserStateDir, file);
-          if (await safeRemoveConfined(target, this.browserStateDir)) {
-            deletedCount++;
+        let deletedCount = 0;
+        try {
+          const files = await fsp.readdir(this.browserStateDir);
+          for (const file of files) {
+            const target = path.join(this.browserStateDir, file);
+            if (await safeRemoveConfined(target, this.browserStateDir)) {
+              deletedCount++;
+            }
           }
+        } catch {
+          // Directory may not exist
         }
-      } catch {
-        // Directory may not exist
+        log.success(`✅ Hard reset complete: ${deletedCount} items deleted`);
+        return true;
+      } catch (error) {
+        log.error(`❌ Hard reset failed: ${error}`);
+        return false;
       }
-      log.success(`✅ Hard reset complete: ${deletedCount} items deleted`);
-      return true;
-    } catch (error) {
-      log.error(`❌ Hard reset failed: ${error}`);
-      return false;
-    }
+    });
   }
 }

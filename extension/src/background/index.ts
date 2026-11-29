@@ -7,7 +7,12 @@ import {
   trackExport,
   trackNotebookCreated,
 } from '../lib/analytics';
-import { isSafeHttpUrl, isValidNotebookId } from '../lib/security';
+import {
+  isActionAllowedForSender,
+  isAuthorizedRuntimeSender,
+  isSafeHttpUrl,
+  isValidNotebookId,
+} from '../lib/security';
 import type { ExtractionResult, Source, UserSettings } from '../types';
 
 interface BulkItemResult {
@@ -133,8 +138,10 @@ async function handleMessage(
   sender: chrome.runtime.MessageSender
 ): Promise<Record<string, unknown>> {
   try {
-    // Reject messages not originating from this extension
-    if (sender.id && chrome.runtime?.id && sender.id !== chrome.runtime.id) {
+    // Fail closed: require exact chrome.runtime.id match (reject missing/undefined sender.id)
+    const runtimeId = chrome.runtime?.id;
+    const extensionBaseUrl = runtimeId ? chrome.runtime.getURL('') : undefined;
+    if (!isAuthorizedRuntimeSender(sender, runtimeId)) {
       return { success: false, error: 'Unauthorized message sender' };
     }
 
@@ -146,6 +153,11 @@ async function handleMessage(
     const action = msg.action;
     if (typeof action !== 'string') {
       return { success: false, error: 'Missing action' };
+    }
+
+    // Gate privileged actions to extension-origin popup/options pages (never http(s) content tabs)
+    if (!isActionAllowedForSender(action, sender, runtimeId, extensionBaseUrl)) {
+      return { success: false, error: `Unauthorized action "${action}" for sender context` };
     }
 
     switch (action) {

@@ -7,9 +7,21 @@
  */
 
 const SECRET_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
-  // Authorization / Cookie / Set-Cookie headers
-  [/(authorization\s*[:=]\s*)(?:bearer\s+)?[^\s;,'"]+/gi, "$1[REDACTED]"],
+  // Authorization headers (Bearer, Basic, SAPISIDHASH / SAPISID1PHASH / SAPISID3PHASH, or any scheme)
+  [
+    /(authorization\s*[:=]\s*)(?:(?:sapisidhash|sapisid1phash|sapisid3phash|bearer|basic|digest|oauth|token|[a-z0-9._-]+)\s+[^\s;,'"\r\n]+(?:\s+(?:sapisid1phash|sapisid3phash)\s+[^\s;,'"\r\n]+)*|[^\s;,'"\r\n]+)/gi,
+    "$1[REDACTED]",
+  ],
   [/((?:set-)?cookie\s*[:=]\s*)[^\r\n]+/gi, "$1[REDACTED]"],
+  // JSON cookie objects (e.g. Playwright storageState {"name":"SID",...,"value":"..."})
+  [
+    /("name"\s*:\s*"(?:__Secure-(?:1|3)?P?SID(?:CC|TS)?|__Secure-OSID|SAPISID|APISID|HSID|SSID|OSID|SID)"[^}]*"value"\s*:\s*")[^"]*"/gi,
+    '$1[REDACTED]"',
+  ],
+  [
+    /("value"\s*:\s*")[^"]*("[^}]*"name"\s*:\s*"(?:__Secure-(?:1|3)?P?SID(?:CC|TS)?|__Secure-OSID|SAPISID|APISID|HSID|SSID|OSID|SID)")/gi,
+    '$1[REDACTED]$2',
+  ],
   // Google critical cookie key=value pairs
   [
     /\b((?:__Secure-(?:1|3)?P?SID(?:CC|TS)?|__Secure-OSID|SAPISID|APISID|HSID|SSID|OSID|SID)\s*=\s*)[^\s;,'"&]+/gi,
@@ -19,7 +31,16 @@ const SECRET_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/("?(?:SNlM0e|FdrFJe)"?\s*[:=]\s*"?)[^"',\s}&]+/gi, "$1[REDACTED]"],
   [/([?&](?:at|f\.sid|token|key|password|passwd|secret)=)[^&\s'"]+/gi, "$1[REDACTED]"],
   [/(\b(?:at|f\.sid)=)[^&\s'"]+/gi, "$1[REDACTED]"],
-  // Explicit password fields
+  // Quoted password/secret fields (supports multi-word passwords containing spaces)
+  [
+    /("?(?:password|passwd|loginPassword|LOGIN_PASSWORD|secret)"?\s*[:=]\s*")[^"]*"/gi,
+    '$1[REDACTED]"',
+  ],
+  [
+    /('?(?:password|passwd|loginPassword|LOGIN_PASSWORD|secret)'?\s*[:=]\s*')[^']*'/gi,
+    "$1[REDACTED]'",
+  ],
+  // Unquoted explicit password fields
   [/("?(?:password|passwd|loginPassword|LOGIN_PASSWORD)"?\s*[:=]\s*"?)[^"',\s}]+/gi, "$1[REDACTED]"],
 ];
 

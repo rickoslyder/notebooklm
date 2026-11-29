@@ -36,11 +36,19 @@ export function buildSourcesZip(
 ): { zip: JSZip; zipFilename: string; entryNames: string[] } {
   const { format, notebookName = 'NotebookLM' } = options;
   const zip = new JSZip();
-  const files = formatAllSources(sources, format);
+  const files = formatAllSources(sources, format, {
+    reservedNames: ['README.txt'],
+  });
   const entryNames: string[] = [];
+  const usedEntries = new Set<string>();
 
   files.forEach((content, filename) => {
     const safeEntry = assertSafeZipEntryName(filename);
+    const key = safeEntry.toLowerCase();
+    if (usedEntries.has(key)) {
+      throw new Error(`Duplicate ZIP entry filename detected: ${safeEntry}`);
+    }
+    usedEntries.add(key);
     zip.file(safeEntry, content);
     entryNames.push(safeEntry);
   });

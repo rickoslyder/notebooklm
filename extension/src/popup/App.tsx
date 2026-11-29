@@ -459,26 +459,32 @@ export const App: React.FC = () => {
         action: 'createNotebook',
         title,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         // Track notebook creation
         const trackResponse = await chrome.runtime.sendMessage({
           action: 'trackNotebookCreated',
         });
+        if (!mountedRef.current) return;
         if (trackResponse.newMilestones) {
           showMilestoneNotifications(trackResponse.newMilestones);
         }
 
         setStatus({ type: 'success', message: 'Notebook created!' });
         await loadNotebooks();
+        if (!mountedRef.current) return;
         setSelectedNotebook(response.notebook.id);
       } else {
         setStatus({ type: 'error', message: response.error || 'Failed to create notebook' });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({ type: 'error', message: (error as Error).message });
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -496,6 +502,7 @@ export const App: React.FC = () => {
         action: 'extractContent',
         mode: 'main',
       });
+      if (!mountedRef.current) return;
 
       if (response.success && response.extraction) {
         setExtraction(response.extraction);
@@ -507,12 +514,15 @@ export const App: React.FC = () => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({
         type: 'error',
         message: 'Could not extract content. Make sure the page is fully loaded.',
       });
     } finally {
-      setExtracting(false);
+      if (mountedRef.current) {
+        setExtracting(false);
+      }
     }
   };
 
@@ -525,8 +535,10 @@ export const App: React.FC = () => {
     try {
       // Close popup and start element picker
       await chrome.runtime.sendMessage({ action: 'startElementPicker' });
+      if (!mountedRef.current) return;
       window.close();
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({
         type: 'error',
         message: 'Failed to start element picker',
@@ -552,6 +564,7 @@ export const App: React.FC = () => {
         notebookId: selectedNotebook,
         source,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         // Track import
@@ -559,6 +572,7 @@ export const App: React.FC = () => {
           action: 'trackImport',
           count: 1,
         });
+        if (!mountedRef.current) return;
         if (trackResponse.newMilestones) {
           showMilestoneNotifications(trackResponse.newMilestones);
         }
@@ -580,9 +594,12 @@ export const App: React.FC = () => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({ type: 'error', message: (error as Error).message });
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -622,10 +639,12 @@ export const App: React.FC = () => {
           action: 'createNotebook',
           title,
         });
+        if (!mountedRef.current) return;
 
         if (createResponse.success) {
           targetNotebookId = createResponse.notebook.id;
           await loadNotebooks(); // Refresh notebook list
+          if (!mountedRef.current) return;
           setSelectedNotebook(targetNotebookId);
         } else {
           throw new Error('Failed to create notebook');
@@ -653,6 +672,7 @@ export const App: React.FC = () => {
         notebookId: targetNotebookId,
         sources,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         // Mark all as success
@@ -726,6 +746,7 @@ export const App: React.FC = () => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       // Mark all as failed
       const failedProgress = progress.map(p => ({
         ...p,
@@ -755,6 +776,7 @@ export const App: React.FC = () => {
         action: 'deleteNotebook',
         notebookId,
       });
+      if (!mountedRef.current) return;
 
       if (response.success) {
         setStatus({
@@ -764,6 +786,7 @@ export const App: React.FC = () => {
 
         // Reload notebooks
         await loadNotebooks();
+        if (!mountedRef.current) return;
 
         // Clear selection if deleted notebook was selected
         if (selectedNotebook === notebookId) {
@@ -776,12 +799,15 @@ export const App: React.FC = () => {
         });
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setStatus({
         type: 'error',
         message: (error as Error).message,
       });
     } finally {
-      setDeletingNotebook(false);
+      if (mountedRef.current) {
+        setDeletingNotebook(false);
+      }
     }
   };
 

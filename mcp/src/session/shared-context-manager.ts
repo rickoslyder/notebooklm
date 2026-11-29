@@ -13,7 +13,7 @@ import { chromium } from "patchright";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { CONFIG } from "../config.js";
+import { CONFIG, type Config } from "../config.js";
 import { log } from "../utils/logger.js";
 import { AuthManager } from "../auth/auth-manager.js";
 import {
@@ -97,75 +97,107 @@ export class SharedContextManager {
     return next;
   }
 
-  private resolveTargetHeadless(overrideHeadless?: boolean): boolean {
-    return overrideHeadless !== undefined ? !overrideHeadless : CONFIG.headless;
+  private resolveTargetHeadless(
+    overrideHeadless?: boolean,
+    effectiveConfig?: Config
+  ): boolean {
+    if (overrideHeadless !== undefined) {
+      return !overrideHeadless;
+    }
+    if (effectiveConfig !== undefined) {
+      return effectiveConfig.headless;
+    }
+    if (this.currentHeadlessMode !== null) {
+      return this.currentHeadlessMode;
+    }
+    return CONFIG.headless;
   }
 
   /**
    * Single-flight context acquisition. Concurrent callers share one launch
    * promise; calls during closing/shutdown fail fast without spawning orphans.
    */
-  async getOrCreateContext(overrideHeadless?: boolean): Promise<BrowserContext> {
-    if (isTerminalContextState(this.state) || this.pendingShutdown) {
-      throw new Error("SharedContextManager is permanently closed");
-    }
-
-    if (this.closePromise) {
-      await this.closePromise;
+  async getOrCreateContext(
+    overrideHeadless?: boolean,
+    effectiveConfig?: Config
+  ): Promise<BrowserContext> {
+    while (true) {
       if (isTerminalContextState(this.state) || this.pendingShutdown) {
         throw new Error("SharedContextManager is permanently closed");
       }
-    }
 
-    const desiredHeadless = this.resolveTargetHeadless(overrideHeadless);
-
-    // If headless mode needs changing on an already-ready context, release first
-    if (this.state === "ready" && this.needsHeadlessModeChange(overrideHeadless)) {
-      log.warning("🔄 Headless mode change detected - recreating browser context...");
-      await this.closeContext({ shutdown: false });
-    }
-
-    // Single-flight join if launch is already in progress
-    if (this.initPromise) {
-      if (this.initTargetHeadless === desiredHeadless) {
-        return this.initPromise;
+      if (this.closePromise) {
+        await this.closePromise;
+        continue;
       }
-      // Wait for current launch, then switch mode safely
-      await this.initPromise.catch(() => undefined);
-      if (isTerminalContextState(this.state) || this.pendingShutdown) {
-        throw new Error("SharedContextManager is permanently closed");
-      }
-      if (this.needsHeadlessModeChange(overrideHeadless)) {
+
+      const desiredHeadless = this.resolveTargetHeadless(
+        overrideHeadless,
+        effectiveConfig
+      );
+
+      // If headless mode explicitly needs changing on an already-ready context, release first
+      if (
+        this.state === "ready" &&
+        this.currentHeadlessMode !== null &&
+        (overrideHeadless !== undefined || effectiveConfig !== undefined) &&
+        this.currentHeadlessMode !== desiredHeadless
+      ) {
+        log.warning("🔄 Headless mode change detected - recreating browser context...");
         await this.closeContext({ shutdown: false });
+        continue;
       }
-    }
 
-    // Reuse valid live context
-    if (this.state === "ready" && this.globalContext) {
-      if (!(await this.needsRecreation())) {
-        return this.globalContext;
+      // Single-flight join if launch is already in progress
+      if (this.initPromise) {
+        if (this.initTargetHeadless === desiredHeadless) {
+          return this.initPromise;
+        }
+        // Wait for current launch, then re-evaluate mode safely
+        await this.initPromise.catch(() => undefined);
+        continue;
       }
+
+      // Reuse valid live context
+      if (this.state === "ready" && this.globalContext) {
+        if (!(await this.needsRecreation())) {
+          // Re-verify state & desired headless after async cookie check
+          if (
+            this.state === "ready" &&
+            this.globalContext &&
+            (this.currentHeadlessMode === desiredHeadless ||
+              (overrideHeadless === undefined && effectiveConfig === undefined))
+          ) {
+            return this.globalContext;
+          }
+          continue;
+        }
+        // Context needed recreation — re-evaluate loop cleanly (checks shutdown / initPromise / initTargetHeadless)
+        continue;
+      }
+
+      if (
+        isTerminalContextState(this.state) ||
+        this.pendingShutdown ||
+        this.state === "closing"
+      ) {
+        throw new Error("SharedContextManager is closing or closed");
+      }
+
+      this.transition("acquire");
+      this.initTargetHeadless = desiredHeadless;
+
+      const launchPromise = this.recreateContext(
+        desiredHeadless,
+        effectiveConfig
+      ).finally(() => {
+        this.initPromise = null;
+        this.initTargetHeadless = null;
+      });
+
+      this.initPromise = launchPromise;
+      return launchPromise;
     }
-
-    if (isTerminalContextState(this.state) || this.pendingShutdown || this.state === "closing") {
-      throw new Error("SharedContextManager is closing or closed");
-    }
-
-    // Re-check single-flight in case another caller started while we checked cookies
-    if (this.initPromise) {
-      return this.initPromise;
-    }
-
-    this.transition("acquire");
-    this.initTargetHeadless = desiredHeadless;
-
-    const launchPromise = this.recreateContext(desiredHeadless).finally(() => {
-      this.initPromise = null;
-      this.initTargetHeadless = null;
-    });
-
-    this.initPromise = launchPromise;
-    return launchPromise;
   }
 
   private async needsRecreation(): Promise<boolean> {
@@ -191,7 +223,10 @@ export class SharedContextManager {
     }
   }
 
-  private async recreateContext(shouldBeHeadless: boolean): Promise<BrowserContext> {
+  private async recreateContext(
+    shouldBeHeadless: boolean,
+    effectiveConfig?: Config
+  ): Promise<BrowserContext> {
     if (this.globalContext) {
       try {
         await this.globalContext.close();
@@ -201,6 +236,7 @@ export class SharedContextManager {
       this.globalContext = null;
     }
 
+    const runtimeConfig = effectiveConfig ?? CONFIG;
     let launched: BrowserContext | null = null;
     try {
       const statePath = await this.authManager.getValidStatePath();
@@ -208,7 +244,7 @@ export class SharedContextManager {
 
       const launchOptions: LaunchPersistentOptions = {
         headless: shouldBeHeadless,
-        viewport: CONFIG.viewport,
+        viewport: runtimeConfig.viewport,
         locale: "en-US",
         timezoneId: "Europe/Berlin",
         ...(statePath && { storageState: statePath }),
@@ -287,6 +323,28 @@ export class SharedContextManager {
         } catch (error) {
           log.warning(`  ⚠️  Could not validate auth state: ${error}`);
         }
+      }
+
+      // CRITICAL: Re-check shutdown/closing gate AFTER async cookie validation
+      // so we never call transition("init_ok") when state transitioned to "closing"/"closed"!
+      const stateAfterValidation = this.getState();
+      if (
+        stateAfterValidation === "closing" ||
+        isTerminalContextState(stateAfterValidation) ||
+        this.pendingShutdown ||
+        this.globalContext !== launched
+      ) {
+        if (this.globalContext === launched) {
+          this.globalContext = null;
+          this.contextCreatedAt = null;
+          this.currentHeadlessMode = null;
+        }
+        try {
+          await launched.close();
+        } catch {
+          // Ignore close error
+        }
+        throw new Error("Context closed while cookie validation was in progress");
       }
 
       this.transition("init_ok");
@@ -500,11 +558,10 @@ export class SharedContextManager {
   }
 
   needsHeadlessModeChange(overrideHeadless?: boolean): boolean {
-    if (this.currentHeadlessMode === null) {
+    if (overrideHeadless === undefined || this.currentHeadlessMode === null) {
       return false;
     }
-    const targetHeadless = this.resolveTargetHeadless(overrideHeadless);
-    return this.currentHeadlessMode !== targetHeadless;
+    return this.currentHeadlessMode !== !overrideHeadless;
   }
 
   private getContextId(): string {

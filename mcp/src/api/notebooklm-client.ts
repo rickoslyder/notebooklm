@@ -188,26 +188,38 @@ export class NotebookLMAPIClient {
     const url = this.buildBatchURL(rpcId, sourcePath, reqId);
     log.info(`📡 Making RPC request: ${rpcId}`);
 
-    const result = await safePageFetch(this.page, url, {
-      profile: "notebooklm",
-      baseOrigin: this.baseURL,
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-      },
-      body: bodyString,
-      credentials: "include",
-      responseMode: "text",
-    });
+    const maxAttempts = 2;
+    let lastError = "NotebookLM RPC request failed";
 
-    if (!result.success) {
-      if (result.errorKind && getApiErrorPolicy(result.errorKind).requiresReauth) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const result = await safePageFetch(this.page, url, {
+        profile: "notebooklm",
+        baseOrigin: this.baseURL,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        },
+        body: bodyString,
+        credentials: "include",
+        responseMode: "text",
+      });
+
+      if (result.success) {
+        return parseBatchExecuteResponse(result.text ?? "");
+      }
+
+      lastError = result.error || "NotebookLM RPC request failed";
+      const policy = result.errorKind ? getApiErrorPolicy(result.errorKind) : null;
+      if (policy?.requiresReauth) {
         this.clearSession();
       }
-      throw new Error(result.error || "NotebookLM RPC request failed");
+      if (!policy || policy.terminalForRequest || !policy.retryable || attempt >= maxAttempts) {
+        throw new Error(lastError);
+      }
+      log.warning(`  ↻ Retrying transient NotebookLM RPC ${rpcId} (attempt ${attempt + 1}/${maxAttempts})...`);
     }
 
-    return parseBatchExecuteResponse(result.text ?? "");
+    throw new Error(lastError);
   }
 
   async listNotebooks(): Promise<Notebook[]> {

@@ -18,11 +18,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            mcp/package-lock.json
+            extension/package-lock.json
 
       - name: Install & verify MCP server
         working-directory: mcp
         run: |
-          npm install
+          npm ci
           npm run type-check
           npm test
           npm run build
@@ -30,7 +34,7 @@ jobs:
       - name: Install & verify Chrome extension
         working-directory: extension
         run: |
-          npm install
+          npm ci
           npm run type-check
           npm test
           npm run build
@@ -56,6 +60,12 @@ jobs:
       - name: Verify live table export matches Generated.lean
         run: node scripts/export_state_tables.mjs --check
 
+      - name: Cache ~/.elan Lean 4.16.0 toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: ${{ runner.os }}-elan-${{ hashFiles('formal/lean/lean-toolchain') }}
+
       - name: Install Lean 4.16.0 via elan (if absent)
         run: |
           if [ ! -x "$HOME/.elan/bin/lake" ]; then
@@ -79,6 +89,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+
+      - name: Cache ~/.local/share/tla (tla2tools-v1.7.4.jar)
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/tla
+          key: ${{ runner.os }}-tla-v1.7.4-936a262061c91469
 
       - name: Download & SHA256-verify immutable tla2tools-v1.7.4.jar
         run: |

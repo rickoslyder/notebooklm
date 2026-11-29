@@ -126,13 +126,13 @@ def isTerminalContextState : ContextState -> Bool
   | .failed => false
 
 inductive AdmissionDecision where
-  | admit
+  | admit_new
   | evict_then_admit
   | reject_closing
   | reject_capacity
   deriving DecidableEq, Repr
 
-def allAdmissionDecisions : List AdmissionDecision := [.admit, .evict_then_admit, .reject_closing, .reject_capacity]
+def allAdmissionDecisions : List AdmissionDecision := [.admit_new, .evict_then_admit, .reject_closing, .reject_capacity]
 
 def decideSessionAdmission
     (activeCount pendingCount maxSessions : Nat)
@@ -145,7 +145,7 @@ def decideSessionAdmission
   else
     let reserved := activeCount + pendingCount
     if reserved < maxSessions then
-      .admit
+      .admit_new
     else if reserved == maxSessions && activeCount > 0 && evictableCount > 0 then
       .evict_then_admit
     else
@@ -180,6 +180,7 @@ def nextAuthState (s : AuthState) (e : AuthEvent) : Option AuthState :=
   | .authenticating, .auth_ok => some .authenticated
   | .authenticating, .auth_fail => some .failed
   | .authenticating, .clear_auth => some .unauthenticated
+  | .authenticating, .reset => some .unauthenticated
   | .authenticated, .begin_auth => some .authenticating
   | .authenticated, .cookies_expired => some .expired
   | .authenticated, .clear_auth => some .unauthenticated
